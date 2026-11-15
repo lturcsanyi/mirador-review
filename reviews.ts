@@ -410,7 +410,7 @@ export function codeReviews(gh: GitHubCli) {
     type: reviewType,
     tools: { review: reviewTool, update_review: updateReviewTool },
     guidance:
-      "- review: when you review code changes (a pull request or a branch), publish the review with this tool rather than show. The user reads it as a guided tour of the code flow, the diff with your findings on it, and posts the findings they keep to the pull request.\n- update_review: to change parts of a review already shown (reword a finding, add or take one out, a new verdict), change just those parts with this tool; the user keeps their place in the review. Publish the whole review again only when the code under review changed.",
+      "- review: when you review code changes (a pull request or a branch), publish the review with this tool rather than show: a guided tour of the code flow and the diff with your findings on it, from which the user posts the ones they keep.\n- update_review: change parts of a review already shown (a finding, the verdict) with this tool rather than publishing it again, unless the code under review changed.",
     act,
   };
 }

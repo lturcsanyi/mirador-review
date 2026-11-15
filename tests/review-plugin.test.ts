@@ -45,7 +45,7 @@ describe("the review plugin: tours", () => {
     const { tools } = await mcpRequest("tools/list", {});
     expect(tools.find(({ name }: { name: string }) => name === "tour")._meta?.["anthropic/alwaysLoad"]).toBeUndefined();
     expect(claudeSessionMeta("often", { canvasPlugins: plugins.guidance }).claudeCode.options.allowedTools).toContain("mcp__canvas__tour");
-    expect(canvasInstructions("http://127.0.0.1:4601", plugins.guidance)).toContain("\n- tour: when you explain how code works,");
+    expect(canvasInstructions("http://127.0.0.1:4601", plugins.guidance)).toContain("\n- tour: when you explain how code works");
     expect(canvasUseGuidance(plugins.guidance)).toContain("\n- tour: explaining how code works,");
   });
 
@@ -144,9 +144,9 @@ describe("the review plugin: reviews", () => {
       expect(claudeSessionMeta("often", { canvasPlugins: plugins.guidance }).claudeCode.options.allowedTools).toContain(`mcp__canvas__${name}`);
     }
     expect(canvasInstructions("http://127.0.0.1:4601", plugins.guidance)).toContain(
-      "\"change some answers\" as options.\n- review: when you review code changes (a pull request or a branch),",
+      "More canvas tools:\n- review: when you review code changes (a pull request or a branch),",
     );
-    expect(canvasInstructions("http://127.0.0.1:4601", plugins.guidance)).toContain("only when the code under review changed.\n- tour: when you explain how code works,");
+    expect(canvasInstructions("http://127.0.0.1:4601", plugins.guidance)).toContain("unless the code under review changed.\n- tour: when you explain how code works");
   });
 
   test("a review is the plugin's item that opens with room, its verdict its outcome, and the agent hears the ids to change it by", async () => {

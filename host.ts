@@ -74,7 +74,7 @@ const tourTool: CanvasTool<Tour> = {
 };
 
 const TOUR_INSTRUCTIONS =
-  "- tour: when you explain how code works, or walk the user through code you changed, publish a guided tour of its flow with this tool rather than show: steps anchored to lines, which the page shows with the code. Pass since to mark what you changed and show its diff.";
+  "- tour: when you explain how code works or walk the user through code you changed (pass since), publish a guided tour of its flow with this tool rather than show.";
 
 const TOUR_OFTEN =
   "- tour: explaining how code works, and at the end of a substantial coding task, walking the user through what you changed (pass since) instead of a summary page. Keep the chat reply to a few lines that point at the tour.";
