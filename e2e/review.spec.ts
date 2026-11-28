@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { callPluginTool, helpers, installThisPlugin, testHost } from "./mirador.ts";
 
-const { addWorkspace, openCanvasHistory, openPluginDetail, openPlugins, primaryModifier, signIn, startConversation, waitForTurnToEnd, workspaceCard, walkthroughView } = helpers;
+const { addWorkspace, openCanvasHistory, openPluginDetail, openPlugins, primaryModifier, signIn, startConversation, untilFramePainted, waitForTurnToEnd, workspaceCard, walkthroughView } = helpers;
 const { bunProgramPath, programOnRegistryPath, TestHost, writeBunProgram } = testHost;
 
 const host = new TestHost({ fakePrograms: true });
@@ -146,6 +146,12 @@ const review = (change: Record<string, unknown> = {}) => ({
 
 const canvasPane = (page: Page) => page.locator('[data-pane="canvas"]');
 const logLines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : []);
+
+/** Waits for the review to show and its frame to paint twice, as a click right after it first draws can go nowhere. */
+async function untilReviewPainted(page: Page) {
+  await expect(walkthroughView(page).locator(".review")).toBeVisible();
+  await untilFramePainted(page, page.locator(".canvas-panel:visible .canvas-body > .canvas-frame.plugin iframe"));
+}
 
 test.beforeAll(async () => {
   writeFakePrograms(createChange());
@@ -398,6 +404,7 @@ test("a re-review answers the pull request's conversations; the one the agent su
     { conversation: "PRRT_2", body: "Still there." },
   ];
   expect(await callPluginTool(host, conversationId, "review", review({ findings: [], answers }))).toContain("2 answers to conversations");
+  await untilReviewPainted(page);
   const fallback = view.locator(".answer", { hasText: "Why the anonymous fallback?" });
   const typo = view.locator(".answer", { hasText: "Typo in fetchItems" });
 
@@ -765,6 +772,7 @@ test("Approve submits the review with its comments; a refusal keeps them posted 
   if (await addProject.isVisible()) await addWorkspace(page, host.projectDir);
   const conversationId = await startConversation(page);
   await callPluginTool(host, conversationId, "review", review({ verdict: "Approve: two small questions." }));
+  await untilReviewPainted(page);
   const postPanel = walkthroughView(page).locator(".review .post-panel");
   const summary = postPanel.getByRole("textbox", { name: "Summary" });
   const submitted = () =>
