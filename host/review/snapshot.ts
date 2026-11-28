@@ -11,6 +11,7 @@ import {
 } from "../../shared/review.ts";
 import { hideUnreadableDiffs, parseGitDiff } from "./diff.ts";
 import { parsePullRequestUrl } from "./github.ts";
+import { GIT_WITHOUT_REPOSITORY_PROGRAMS, repositoryAsCommitted } from "../git-environment.ts";
 
 export interface ReviewRequest {
   title: string;
@@ -49,11 +50,11 @@ const EXCERPT_CONTEXT_LINES = 6;
 const MAX_EXCERPT_LINES = 160;
 
 export async function git(directory: string, args: string[], environment: Record<string, string> = {}) {
-  const child = Bun.spawn(["git", "-C", directory, "-c", "core.quotepath=false", ...args], {
+  const child = Bun.spawn(["git", "-C", directory, "-c", "core.quotepath=false", ...GIT_WITHOUT_REPOSITORY_PROGRAMS, ...args], {
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
-    env: { ...process.env, ...environment },
+    env: { ...process.env, ...repositoryAsCommitted(directory), ...environment },
   });
   const [output, errors, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
   if (exitCode !== 0) throw new Error(errors.trim() || `git ${args[0]} failed`);
