@@ -18,3 +18,7 @@ export function installThisPlugin(host: TestHost) {
   mkdirSync(join(host.dataDir, "plugins"), { recursive: true });
   symlinkSync(pluginDir, join(host.dataDir, "plugins", "review"));
 }
+
+/** Runs one of this plugin's tools as the agent does, through use_tool, since they are not in its tool list. */
+export const callPluginTool = (host: TestHost, conversationId: string, tool: string, input: Record<string, unknown>) =>
+  helpers.callCanvasTool(host, conversationId, "use_tool", { tool, input });

@@ -2,9 +2,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { helpers, installThisPlugin, testHost } from "./mirador.ts";
+import { callPluginTool, helpers, installThisPlugin, testHost } from "./mirador.ts";
 
-const { addWorkspace, callCanvasTool, openCanvasHistory, openPluginDetail, openPlugins, primaryModifier, signIn, startConversation, waitForTurnToEnd, workspaceCard, walkthroughView } = helpers;
+const { addWorkspace, openCanvasHistory, openPluginDetail, openPlugins, primaryModifier, signIn, startConversation, waitForTurnToEnd, workspaceCard, walkthroughView } = helpers;
 const { bunProgramPath, programOnRegistryPath, TestHost, writeBunProgram } = testHost;
 
 const host = new TestHost({ fakePrograms: true });
@@ -163,14 +163,14 @@ test("a review opens full screen; the user tours the flow, moves through changes
   const conversationId = await startConversation(page);
 
   await test.step("wrong anchors are all sent back to the agent, and nothing is shown", async () => {
-    const result = await callCanvasTool(host, conversationId, "review", review({ flow: [{ title: "Nowhere", at: "service.ts:99", say: "?" }] }));
+    const result = await callPluginTool(host, conversationId, "review", review({ flow: [{ title: "Nowhere", at: "service.ts:99", say: "?" }] }));
     expect(result).toContain("The review was not shown");
     expect(result).toContain('flow step 1 ("Nowhere"): service.ts:99 is outside the file, which has 12 lines.');
     await expect(walkthroughView(page).locator(".review")).toHaveCount(0);
   });
 
   writeFileSync(ghLoggedOut, "");
-  const result = await callCanvasTool(host, conversationId, "review", review());
+  const result = await callPluginTool(host, conversationId, "review", review());
   expect(result).toContain("2 changed files, 2 flow steps and 3 findings");
   expect(result).toContain("cannot be posted as line comments: finding 2");
   const view = walkthroughView(page).locator(".review");
@@ -334,7 +334,7 @@ test("a review opens full screen; the user tours the flow, moves through changes
 
   await test.step("published again with a comment reworded, the review keeps what the user dropped and posted", async () => {
     const [fallback, helper, emptyItems] = review().findings;
-    const again = await callCanvasTool(
+    const again = await callPluginTool(
       host,
       conversationId,
       "review",
@@ -364,7 +364,7 @@ test("a review opens full screen; the user tours the flow, moves through changes
     const codeReview = await openPluginDetail(plugins, "Code review");
     await codeReview.getByLabel("Open reviews").selectOption({ label: "In the canvas pane, beside the chat" });
     await plugins.getByRole("button", { name: "Close" }).click();
-    await callCanvasTool(host, conversationId, "review", review({ title: "Second look", pullRequest: undefined, findings: [] }));
+    await callPluginTool(host, conversationId, "review", review({ title: "Second look", pullRequest: undefined, findings: [] }));
     await expect(page.locator(".canvas-title")).toHaveText("Second look");
     await expect(view.locator(".verdict")).toBeVisible();
     await expect(canvasPane(page)).not.toHaveClass(/fullscreen/);
@@ -388,7 +388,7 @@ test("a re-review answers the pull request's conversations; the one the agent su
   const view = walkthroughView(page).locator(".review");
 
   await test.step("an answer to a conversation that is not on the pull request is sent back to the agent, and nothing is shown", async () => {
-    const result = await callCanvasTool(host, conversationId, "review", review({ findings: [], answers: [{ conversation: `${PULL_REQUEST}#discussion_r99`, body: "?" }] }));
+    const result = await callPluginTool(host, conversationId, "review", review({ findings: [], answers: [{ conversation: `${PULL_REQUEST}#discussion_r99`, body: "?" }] }));
     expect(result).toContain(`answer 1: "${PULL_REQUEST}#discussion_r99" is not a conversation on ${PULL_REQUEST}`);
     await expect(view).toHaveCount(0);
   });
@@ -397,7 +397,7 @@ test("a re-review answers the pull request's conversations; the one the agent su
     { conversation: `${PULL_REQUEST}#discussion_r12`, body: "Thanks, the guard below covers it.", resolve: true },
     { conversation: "PRRT_2", body: "Still there." },
   ];
-  expect(await callCanvasTool(host, conversationId, "review", review({ findings: [], answers }))).toContain("2 answers to conversations");
+  expect(await callPluginTool(host, conversationId, "review", review({ findings: [], answers }))).toContain("2 answers to conversations");
   const fallback = view.locator(".answer", { hasText: "Why the anonymous fallback?" });
   const typo = view.locator(".answer", { hasText: "Typo in fetchItems" });
 
@@ -448,7 +448,7 @@ test("the agent rewords one comment in place: the user stays on the finding they
   const view = walkthroughView(page).locator(".review");
   const finding = (title: string) => view.locator(".finding", { hasText: title });
 
-  const published = await callCanvasTool(host, conversationId, "review", review());
+  const published = await callPluginTool(host, conversationId, "review", review());
   expect(published).toContain('call update_review with these ids: finding-1 "Anonymous fallback" at service.ts:2; finding-2 "Unchanged helper"');
   await view.getByRole("tab", { name: /Findings/ }).click();
   await finding("Unchanged helper").getByRole("button", { name: "Kept" }).click();
@@ -457,13 +457,13 @@ test("the agent rewords one comment in place: the user stays on the finding they
   await expect(view.locator(".finding.selected .finding-title")).toHaveText("Empty items");
 
   await test.step("a wrong id is sent back to the agent, and nothing changes", async () => {
-    const result = await callCanvasTool(host, conversationId, "update_review", { findings: [{ id: "finding-9", body: "?" }] });
+    const result = await callPluginTool(host, conversationId, "update_review", { findings: [{ id: "finding-9", body: "?" }] });
     expect(result).toContain("finding-9 is not one of this review's findings (finding-1, finding-2, finding-3).");
     await expect(finding("Empty items")).toContainText("Should this call the API?");
   });
 
   await test.step("only the reworded comment changes and flashes; the tab, the selection and the user's drop stay, and no new page is added", async () => {
-    const result = await callCanvasTool(host, conversationId, "update_review", { findings: [{ id: "finding 3", body: "Call the items API?" }] });
+    const result = await callPluginTool(host, conversationId, "update_review", { findings: [{ id: "finding 3", body: "Call the items API?" }] });
     expect(result).toContain("updated finding-3 in place");
     await expect(finding("Empty items")).toContainText("Call the items API?");
     await expect(finding("Empty items")).toHaveClass(/agent-edited/);
@@ -476,7 +476,7 @@ test("the agent rewords one comment in place: the user stays on the finding they
   });
 
   await test.step("a finding the agent adds flashes as it appears, and a verdict changed out of sight flashes once, when its tab opens", async () => {
-    const result = await callCanvasTool(host, conversationId, "update_review", {
+    const result = await callPluginTool(host, conversationId, "update_review", {
       verdict: "Approve once fetchItems calls the items API.",
       addFindings: [{ severity: "nit", checked: "plausible", at: "items.ts:1", title: "Return type", body: "Worth typing the items?" }],
     });
@@ -496,7 +496,7 @@ test("the agent rewords one comment in place: the user stays on the finding they
   });
 
   await test.step("an open edit box takes the agent's rewording until the user types; then it keeps their draft and shows the agent's under it", async () => {
-    const rewordTo = (body: string) => callCanvasTool(host, conversationId, "update_review", { findings: [{ id: "finding-3", body }] });
+    const rewordTo = (body: string) => callPluginTool(host, conversationId, "update_review", { findings: [{ id: "finding-3", body }] });
     await finding("Empty items").getByRole("button", { name: "Edit" }).click();
     const box = finding("Empty items").locator("textarea");
     await expect(box).toHaveValue("Call the items API?");
@@ -537,8 +537,8 @@ test("each finding shows the number the agent knows it by, with a gap where one 
   if (await addProject.isVisible()) await addWorkspace(page, host.projectDir);
   const conversationId = await startConversation(page);
   const view = walkthroughView(page).locator(".review");
-  await callCanvasTool(host, conversationId, "review", review());
-  await callCanvasTool(host, conversationId, "update_review", {
+  await callPluginTool(host, conversationId, "review", review());
+  await callPluginTool(host, conversationId, "update_review", {
     removeFindings: ["finding-2"],
     addFindings: [{ severity: "nit", checked: "plausible", at: "items.ts:1", title: "Return type", body: "Worth typing the items?" }],
   });
@@ -577,7 +577,7 @@ test("coming back to a review's conversation shows the review as the user left i
     title: `Finding ${index + 1}`,
     body: "A comment long enough to take a few lines of the findings list.\n\n".repeat(4),
   }));
-  await callCanvasTool(host, conversationId, "review", review({ title: "Many findings", findings: manyFindings }));
+  await callPluginTool(host, conversationId, "review", review({ title: "Many findings", findings: manyFindings }));
   await expect(findingsTab).toBeVisible();
   const besideTheChat = view.getByRole("button", { name: "Beside the chat" });
   if (await besideTheChat.isVisible()) await besideTheChat.click();
@@ -637,7 +637,7 @@ test("with no gh on the machine, the Post panel says to install it, and Post wai
 
   renameSync(fakeGh, putAway);
   try {
-    await callCanvasTool(host, conversationId, "review", review());
+    await callPluginTool(host, conversationId, "review", review());
     await leaveAsDraft(view);
     await expect(hint).toContainText("Posting needs the GitHub CLI, and no gh was found. Install it, then run gh auth login --hostname ghe.example.com.");
     await expect(hint.getByRole("link", { name: "Install it" })).toHaveAttribute("href", "https://cli.github.com");
@@ -658,7 +658,7 @@ test("once the pull request moved on, every page showing the review says so in p
   await expect(addProject.or(workspaceCard(page, host.projectDir))).toBeVisible();
   if (await addProject.isVisible()) await addWorkspace(page, host.projectDir);
   const conversationId = await startConversation(page);
-  await callCanvasTool(host, conversationId, "review", review());
+  await callPluginTool(host, conversationId, "review", review());
   const otherPage = await page.context().newPage();
   await otherPage.goto(page.url());
   const reviewed = git("rev-parse", "HEAD");
@@ -697,7 +697,7 @@ test("a pending review the user started on another commit is named above Post wi
   await expect(addProject.or(workspaceCard(page, host.projectDir))).toBeVisible();
   if (await addProject.isVisible()) await addWorkspace(page, host.projectDir);
   const conversationId = await startConversation(page);
-  await callCanvasTool(host, conversationId, "review", review());
+  await callPluginTool(host, conversationId, "review", review());
   const reviewed = git("rev-parse", "HEAD");
   const postPanel = walkthroughView(page).locator(".review .post-panel");
   const post = postPanel.getByRole("button", { name: "Post 2 findings to the pull request" });
@@ -730,7 +730,7 @@ test("a post that fails as a whole says why above Post on every page showing the
   await expect(addProject.or(workspaceCard(page, host.projectDir))).toBeVisible();
   if (await addProject.isVisible()) await addWorkspace(page, host.projectDir);
   const conversationId = await startConversation(page);
-  await callCanvasTool(host, conversationId, "review", review());
+  await callPluginTool(host, conversationId, "review", review());
   const otherPage = await page.context().newPage();
   await otherPage.goto(page.url());
   const postPanel = (showing: Page) => walkthroughView(showing).locator(".review .post-panel");
@@ -764,7 +764,7 @@ test("Approve submits the review with its comments; a refusal keeps them posted 
   await expect(addProject.or(workspaceCard(page, host.projectDir))).toBeVisible();
   if (await addProject.isVisible()) await addWorkspace(page, host.projectDir);
   const conversationId = await startConversation(page);
-  await callCanvasTool(host, conversationId, "review", review({ verdict: "Approve: two small questions." }));
+  await callPluginTool(host, conversationId, "review", review({ verdict: "Approve: two small questions." }));
   const postPanel = walkthroughView(page).locator(".review .post-panel");
   const summary = postPanel.getByRole("textbox", { name: "Summary" });
   const submitted = () =>
@@ -804,7 +804,7 @@ test("Approve submits the review with its comments; a refusal keeps them posted 
     { pullRequestReviewId: "PRR_1", event: "COMMENT", body: "Two questions on the fallback." },
   ]);
 
-  await callCanvasTool(host, conversationId, "review", review({ verdict: "Approve: both questions are answered." }));
+  await callPluginTool(host, conversationId, "review", review({ verdict: "Approve: both questions are answered." }));
   await expect(postPanel.getByRole("radio", { name: "Approve" })).toBeChecked();
   await expect(summary).toHaveValue("both questions are answered.");
 });
@@ -816,7 +816,7 @@ test("a review with nothing to comment on says so on its Findings tab, links its
   await expect(addProject.or(workspaceCard(page, host.projectDir))).toBeVisible();
   if (await addProject.isVisible()) await addWorkspace(page, host.projectDir);
   const conversationId = await startConversation(page);
-  await callCanvasTool(host, conversationId, "review", review({ verdict: "Approve: a small, correct fix.", findings: [] }));
+  await callPluginTool(host, conversationId, "review", review({ verdict: "Approve: a small, correct fix.", findings: [] }));
   const view = walkthroughView(page);
   await expect(canvasPane(page).locator(".canvas-header .canvas-outcome")).toHaveText("Approve");
   await view.getByRole("tab", { name: /Findings/ }).click();

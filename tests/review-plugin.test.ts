@@ -35,16 +35,25 @@ const NO_GH: GitHubCli = async () => {
   throw new Error("No gh in this test.");
 };
 
-const setUp = (store?: Store, gh = NO_GH) => canvasPluginHost(pluginsFolderWithThisPlugin(), store, { review: codeReviewPlugin(gh) as CanvasHost });
+/** Mirador with this plugin, whose tools the agent runs through use_tool, as they are not in its tool list. */
+async function setUp(store?: Store, gh = NO_GH) {
+  const mirador = await canvasPluginHost(pluginsFolderWithThisPlugin(), store, { review: codeReviewPlugin(gh) as CanvasHost });
+  const toolNames = async () => ((await mirador.mcpRequest("tools/list", {})).tools as { name: string }[]).map(({ name }) => name);
+  const callTool = (tool: string, input: object) => mirador.callTool("use_tool", { tool, input });
+  const described = async (tool: string) => (await mirador.callTool("use_tool", { tool })).text;
+  return { ...mirador, toolNames, callTool, described };
+}
+
+const inputSchemaIn = (description: string) => JSON.parse(description.slice(description.indexOf("Input schema:\n") + "Input schema:\n".length, description.lastIndexOf("}") + 1));
 
 const place = (tab: PlaceInWalkthrough["tab"]): PlaceInWalkthrough => ({ tab, stepIndex: 1, path: null, hunkIndex: 0, findingId: null, answerId: null, scrolled: {} });
 
 describe("the review plugin: tours", () => {
-  test("the tour tool is pre-allowed and loaded on demand, with its lines of guidance", async () => {
-    const { plugins, mcpRequest } = await setUp();
-    const { tools } = await mcpRequest("tools/list", {});
-    expect(tools.find(({ name }: { name: string }) => name === "tour")._meta?.["anthropic/alwaysLoad"]).toBeUndefined();
-    expect(claudeSessionMeta("often", { canvasPlugins: plugins.guidance }).claudeCode.options.allowedTools).toContain("mcp__canvas__tour");
+  test("the tour tool runs through use_tool, pre-allowed, with its lines of guidance", async () => {
+    const { plugins, toolNames, described } = await setUp();
+    expect(await toolNames()).not.toContain("tour");
+    expect(await described("tour")).toStartWith("Code review · tour\n");
+    expect(claudeSessionMeta("often", { canvasPlugins: plugins.guidance }).claudeCode.options.allowedTools).toContain("mcp__canvas__use_tool");
     expect(canvasInstructions("http://127.0.0.1:4601", plugins.guidance)).toContain("\n- tour: when you explain how code works");
     expect(canvasUseGuidance(plugins.guidance)).toContain("\n- tour: explaining how code works,");
   });
@@ -127,22 +136,21 @@ const reviewOf = (item: CanvasItem | undefined) => (item as PluginCanvasItem | u
 
 describe("the review plugin: reviews", () => {
   test("update_review describes a finding's fields once, in addFindings, and its rule on earlier versions once, in its description", async () => {
-    const { mcpRequest } = await setUp();
-    const { tools } = await mcpRequest("tools/list", {});
-    const updateReview = tools.find((tool: { name: string }) => tool.name === "update_review");
-    const { findings, addFindings } = updateReview.inputSchema.properties;
+    const { described } = await setUp();
+    const updateReview = await described("update_review");
+    const { findings, addFindings } = inputSchemaIn(updateReview).properties;
     expect(addFindings.items.properties.severity.description).toStartWith("blocker: must change before merging");
     expect(Object.entries(findings.items.properties).filter(([, field]) => (field as { description?: string }).description).map(([name]) => name)).toEqual(["id"]);
-    expect(JSON.stringify(updateReview).match(/never sees earlier versions|never an earlier version/g)).toHaveLength(1);
+    expect(updateReview.match(/never sees earlier versions|never an earlier version/g)).toHaveLength(1);
   });
 
-  test("review and update_review are pre-allowed and loaded on demand, with their lines of guidance after ask's", async () => {
-    const { plugins, mcpRequest } = await setUp();
-    const { tools } = await mcpRequest("tools/list", {});
+  test("review and update_review run through use_tool, pre-allowed, with their lines of guidance after ask's", async () => {
+    const { plugins, toolNames, described } = await setUp();
     for (const name of ["review", "update_review"]) {
-      expect(tools.find((tool: { name: string }) => tool.name === name)._meta?.["anthropic/alwaysLoad"]).toBeUndefined();
-      expect(claudeSessionMeta("often", { canvasPlugins: plugins.guidance }).claudeCode.options.allowedTools).toContain(`mcp__canvas__${name}`);
+      expect(await toolNames()).not.toContain(name);
+      expect(await described(name)).toStartWith(`Code review · ${name}\n`);
     }
+    expect(claudeSessionMeta("often", { canvasPlugins: plugins.guidance }).claudeCode.options.allowedTools).toContain("mcp__canvas__use_tool");
     expect(canvasInstructions("http://127.0.0.1:4601", plugins.guidance)).toContain(
       "More canvas tools:\n- review: when you review code changes (a pull request or a branch),",
     );

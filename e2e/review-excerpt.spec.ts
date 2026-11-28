@@ -2,9 +2,9 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { helpers, installThisPlugin, testHost } from "./mirador.ts";
+import { callPluginTool, helpers, installThisPlugin, testHost } from "./mirador.ts";
 
-const { addWorkspace, callCanvasTool, primaryModifier, signIn, startConversation, workspaceCard, walkthroughView } = helpers;
+const { addWorkspace, primaryModifier, signIn, startConversation, workspaceCard, walkthroughView } = helpers;
 const { TestHost } = testHost;
 
 const host = new TestHost({ fakePrograms: true });
@@ -42,7 +42,7 @@ test("a finding anchored past the excerpt cap keeps both ends of its range and m
   await signIn(page, host);
   await addWorkspace(page, host.projectDir);
   const conversationId = await startConversation(page);
-  const result = await callCanvasTool(host, conversationId, "review", {
+  const result = await callPluginTool(host, conversationId, "review", {
     title: "Big file",
     repository: host.projectDir,
     base: "main",
@@ -85,7 +85,7 @@ test("a question about an anchor with a gap writes the gap as a hunk-style line,
   await expect(addProject.or(workspaceCard(page, host.projectDir))).toBeVisible();
   if (await addProject.isVisible()) await addWorkspace(page, host.projectDir);
   const conversationId = await startConversation(page);
-  await callCanvasTool(host, conversationId, "review", {
+  await callPluginTool(host, conversationId, "review", {
     title: "Big file",
     repository: host.projectDir,
     base: "main",

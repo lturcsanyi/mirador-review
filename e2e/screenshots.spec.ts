@@ -2,9 +2,9 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { helpers, installThisPlugin, testHost } from "./mirador.ts";
+import { callPluginTool, helpers, installThisPlugin, testHost } from "./mirador.ts";
 
-const { addWorkspace, callCanvasTool, signIn, startConversation, walkthroughView } = helpers;
+const { addWorkspace, signIn, startConversation, walkthroughView } = helpers;
 const { TestHost } = testHost;
 
 test.skip(process.env.MIRADOR_SCREENSHOTS !== "1", "set MIRADOR_SCREENSHOTS=1 to take the plugin's gallery screenshots");
@@ -128,7 +128,7 @@ const tour = {
 };
 
 async function showCanvas(page: Page, tool: string, args: Record<string, unknown>, conversationId: string) {
-  await callCanvasTool(host, conversationId, tool, { ...args, ...(tool === "review" ? { repository: host.projectDir } : { folder: host.projectDir }) });
+  await callPluginTool(host, conversationId, tool, { ...args, ...(tool === "review" ? { repository: host.projectDir } : { folder: host.projectDir }) });
   const view = walkthroughView(page).locator(".review");
   await expect(view).toBeVisible();
   await page.mouse.move(0, 0);
