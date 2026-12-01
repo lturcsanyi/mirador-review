@@ -975,6 +975,10 @@ input.rename {
   grid-template-columns: clamp(160px, calc(var(--review-list-share) * 100%), calc(100% - 320px)) var(--splitter-width) minmax(0, 1fr);
 }
 
+.review-split > .stacked-list-splitter {
+  display: none;
+}
+
 .review-list {
   overflow: auto;
   min-height: 0;
@@ -1135,7 +1139,7 @@ input.rename {
     grid-area: 1 / 1;
   }
 
-  .flow-tour > .splitter.columns {
+  .flow-tour > .list-splitter {
     grid-area: 1 / 2;
   }
 
@@ -1145,7 +1149,7 @@ input.rename {
     min-height: 0;
   }
 
-  .flow-tour > .splitter.rows {
+  .flow-tour > .band-splitter {
     grid-area: 2 / 1 / 3 / -1;
   }
 
@@ -1169,19 +1173,24 @@ input.rename {
   }
 }
 
-@container review (max-width: 900px) {
+@container review (width < 900px) {
   .review-split {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: clamp(
+        min(72px, calc(0.5 * (100% - var(--splitter-width)))),
+        calc(var(--stacked-list-share) * (100% - var(--splitter-width))),
+        max(calc(0.5 * (100% - var(--splitter-width))), calc(100% - var(--splitter-width) - 120px))
+      )
+      var(--splitter-width)
+      minmax(0, 1fr);
   }
 
   .review-split > .splitter {
     display: none;
   }
 
-  .review-list {
-    max-height: 9.5em;
-    border-bottom: 1px solid var(--border);
+  .review-split > .stacked-list-splitter {
+    display: block;
   }
 }
 

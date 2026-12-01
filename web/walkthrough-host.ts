@@ -2,12 +2,14 @@ import { createContext, useContext } from "react";
 import type { FindingDecision, GitHubCliProblem, PostAs } from "../shared/review.ts";
 import type { PlaceInWalkthrough } from "../shared/walkthrough-actions.ts";
 
-/** The review's list as a part of its width, and the Flow tab's steps as a part of its height, with their setters. */
+/** The review's list as a part of its width (or height when stacked), and the Flow tab's steps as a part of its height, with their setters. */
 export interface WalkthroughPaneShares {
   listShare: number;
   setListShare: (share: number) => void;
   bandShare: number;
   setBandShare: (share: number) => void;
+  stackedListShare: number;
+  setStackedListShare: (share: number) => void;
 }
 
 /**

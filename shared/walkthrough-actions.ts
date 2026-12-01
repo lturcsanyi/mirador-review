@@ -17,6 +17,7 @@ export interface PlaceInWalkthrough {
 export interface StoredPaneShares {
   listShare: number;
   bandShare: number;
+  stackedListShare?: number;
 }
 
 /** What a review's or tour's view sends the code review plugin's host code, as `canvas.item-action`. */

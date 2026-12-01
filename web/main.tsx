@@ -5,7 +5,7 @@ import type { GitHubCliProblem, Review, Tour } from "../shared/review.ts";
 import type { Recalled, WalkthroughAction } from "../shared/walkthrough-actions.ts";
 import type { ReviewItem, TourItem } from "../shared/walkthrough-items.ts";
 import { ExternalImagesBlocked } from "./Markdown.tsx";
-import { DEFAULT_FLOW_BAND_SHARE, DEFAULT_REVIEW_LIST_SHARE } from "./pane-shares.ts";
+import { DEFAULT_FLOW_BAND_SHARE, DEFAULT_REVIEW_LIST_SHARE, DEFAULT_STACKED_LIST_SHARE } from "./pane-shares.ts";
 import { WalkthroughView } from "./Review.tsx";
 import { isMac } from "./shortcuts.ts";
 import reviewStyles from "./review.css" with { type: "text" };
@@ -33,7 +33,8 @@ function walkthroughItem(item: PluginItem<Walkthrough>): ReviewItem | TourItem {
 function useBridgedHost(item: PluginItem<Walkthrough>, context: PluginItemContext, recalled: Recalled, onProblem: (problem: string) => void): WalkthroughHost {
   const [listShare, setListShare] = useState(recalled.paneShares?.listShare ?? DEFAULT_REVIEW_LIST_SHARE);
   const [bandShare, setBandShare] = useState(recalled.paneShares?.bandShare ?? DEFAULT_FLOW_BAND_SHARE);
-  useEffect(() => void send({ kind: "remember-pane-shares", shares: { listShare, bandShare } }), [listShare, bandShare]);
+  const [stackedListShare, setStackedListShare] = useState(recalled.paneShares?.stackedListShare ?? DEFAULT_STACKED_LIST_SHARE);
+  useEffect(() => void send({ kind: "remember-pane-shares", shares: { listShare, bandShare, stackedListShare } }), [listShare, bandShare, stackedListShare]);
   const failed = (error: unknown) => onProblem(error instanceof Error ? error.message : String(error));
   const typing = context.typingAids;
   const isReview = item.type === "review";
@@ -57,7 +58,7 @@ function useBridgedHost(item: PluginItem<Walkthrough>, context: PluginItemContex
         },
       ),
     fullscreen: context.fullscreen === undefined ? null : { isFullscreen: context.fullscreen, setFullscreen: bridge.setFullscreen },
-    paneShares: { listShare, setListShare, bandShare, setBandShare },
+    paneShares: { listShare, setListShare, bandShare, setBandShare, stackedListShare, setStackedListShare },
     typingAidAttributes: { autoCorrect: typing?.autocorrect ? "on" : "off", writingsuggestions: typing?.predictions ? "true" : "false" },
     placeLeft: () => recalled.place ?? undefined,
     leavePlace: (place) => void send({ kind: "leave-place", place }),

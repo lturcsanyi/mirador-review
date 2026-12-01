@@ -93,10 +93,10 @@ describe("the review plugin: tours", () => {
     const [first, second] = items();
     expect(await plugins.act(first!.id, { kind: "recall" })).toEqual({ paneShares: null, place: null });
 
-    await plugins.act(first!.id, { kind: "remember-pane-shares", shares: { listShare: 0.3, bandShare: 0.4 } });
+    await plugins.act(first!.id, { kind: "remember-pane-shares", shares: { listShare: 0.3, bandShare: 0.4, stackedListShare: 0.35 } });
     await plugins.act(first!.id, { kind: "leave-place", place: place("flow") });
     await plugins.act(second!.id, { kind: "leave-place", place: place("files") });
-    expect(await plugins.act(first!.id, { kind: "recall" })).toEqual({ paneShares: { listShare: 0.3, bandShare: 0.4 }, place: place("flow") });
+    expect(await plugins.act(first!.id, { kind: "recall" })).toEqual({ paneShares: { listShare: 0.3, bandShare: 0.4, stackedListShare: 0.35 }, place: place("flow") });
     expect(await plugins.act(second!.id, { kind: "recall" })).toMatchObject({ place: { tab: "files" } });
 
   });

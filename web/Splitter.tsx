@@ -31,6 +31,7 @@ export function Splitter({
   minimumSize = MIN_PANEL_WIDTH,
   secondMinimumSize = minimumSize,
   area,
+  className,
   style,
 }: {
   share: number;
@@ -43,6 +44,7 @@ export function Splitter({
   /** The second pane's own minimum, when it needs more room than the first. */
   secondMinimumSize?: number;
   area?: () => SplitArea;
+  className?: string;
   style?: CSSProperties;
 }) {
   const handle = useRef<HTMLDivElement>(null);
@@ -50,8 +52,10 @@ export function Splitter({
   const draggedShare = useRef<number | null>(null);
 
   useEffect(() => {
-    document.body.classList.toggle("resizing", dragging);
-    document.body.classList.toggle("resizing-rows", dragging && axis === "rows");
+    if (!dragging) return;
+    document.body.classList.add("resizing");
+    if (axis === "rows") document.body.classList.add("resizing-rows");
+    return () => document.body.classList.remove("resizing", "resizing-rows");
   }, [dragging, axis]);
 
   const siblingArea = (): SplitArea => {
@@ -110,7 +114,7 @@ export function Splitter({
   return (
     <div
       ref={handle}
-      className={`splitter ${axis} ${dragging ? "dragging" : ""}`}
+      className={["splitter", axis, dragging && "dragging", className].filter(Boolean).join(" ")}
       style={style}
       role="separator"
       aria-orientation={axis === "columns" ? "vertical" : "horizontal"}

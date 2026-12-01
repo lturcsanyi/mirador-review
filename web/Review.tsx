@@ -49,7 +49,7 @@ import {
   type RevealChange,
   type ShownContext,
 } from "./review-context.ts";
-import { DEFAULT_FLOW_BAND_SHARE, DEFAULT_REVIEW_LIST_SHARE } from "./pane-shares.ts";
+import { DEFAULT_FLOW_BAND_SHARE, DEFAULT_REVIEW_LIST_SHARE, DEFAULT_STACKED_LIST_SHARE } from "./pane-shares.ts";
 import { ReviewFindBar, useReviewFind } from "./ReviewFind.tsx";
 import { isMac, keyLabels, shortcutKeys } from "./shortcuts.ts";
 import { Splitter, type SplitAxis } from "./Splitter.tsx";
@@ -822,16 +822,19 @@ const MIN_LIST_WIDTH = 160;
 const MIN_MAIN_WIDTH = 320;
 const MIN_BAND_HEIGHT = 100;
 const MIN_CODE_HEIGHT = 120;
+const MIN_STACKED_LIST_HEIGHT = 72;
 
-const paneSharesStyle = (listShare: number, bandShare: number): Record<string, string> => ({
+const paneSharesStyle = (listShare: number, bandShare: number, stackedListShare: number): Record<string, string> => ({
   "--review-list-share": String(listShare),
   "--flow-band": `${bandShare}fr`,
   "--flow-code": `${1 - bandShare}fr`,
+  "--stacked-list-share": String(stackedListShare),
 });
 
 /**
- * A tab's list and its main pane, with a divider that resizes the list and, in the Flow tab, one that resizes the
- * steps and explanation above the code. A drag only restyles the split, and the shares are kept once it ends.
+ * A tab's list and its main pane, with a divider that resizes the list (beside the main pane when wide, or above it
+ * when narrow) and, in a wide Flow tab, one that resizes the steps and explanation above the code. A drag only
+ * restyles the split, and the shares are kept once it ends.
  */
 function ReviewSplit({
   className,
@@ -849,24 +852,38 @@ function ReviewSplit({
     const rect = split.current!.getBoundingClientRect();
     return axis === "columns" ? { start: rect.left, size: rect.width } : { start: rect.top, size: rect.height };
   };
-  const showShares = (listShare: number, bandShare: number) =>
-    Object.entries(paneSharesStyle(listShare, bandShare)).forEach(([name, value]) => split.current?.style.setProperty(name, value));
+  const showShares = (listShare: number, bandShare: number, stackedListShare: number) =>
+    Object.entries(paneSharesStyle(listShare, bandShare, stackedListShare)).forEach(([name, value]) => split.current?.style.setProperty(name, value));
   return (
-    <div ref={split} className={`review-split ${className}`} style={paneSharesStyle(shares.listShare, shares.bandShare) as CSSProperties}>
+    <div ref={split} className={`review-split ${className}`} style={paneSharesStyle(shares.listShare, shares.bandShare, shares.stackedListShare) as CSSProperties}>
       {list}
       <Splitter
+        className="list-splitter"
         label="Resize the list"
         share={shares.listShare}
         resetShare={DEFAULT_REVIEW_LIST_SHARE}
         minimumSize={MIN_LIST_WIDTH}
         secondMinimumSize={MIN_MAIN_WIDTH}
         area={areaAlong("columns")}
-        onDrag={(listShare) => showShares(listShare, shares.bandShare)}
+        onDrag={(listShare) => showShares(listShare, shares.bandShare, shares.stackedListShare)}
         onChange={shares.setListShare}
+      />
+      <Splitter
+        className="stacked-list-splitter"
+        axis="rows"
+        label="Resize the list"
+        share={shares.stackedListShare}
+        resetShare={DEFAULT_STACKED_LIST_SHARE}
+        minimumSize={MIN_STACKED_LIST_HEIGHT}
+        secondMinimumSize={MIN_CODE_HEIGHT}
+        area={areaAlong("rows")}
+        onDrag={(stackedListShare) => showShares(shares.listShare, shares.bandShare, stackedListShare)}
+        onChange={shares.setStackedListShare}
       />
       {main}
       {resizesBand && (
         <Splitter
+          className="band-splitter"
           axis="rows"
           label="Resize the steps and the code"
           share={shares.bandShare}
@@ -874,7 +891,7 @@ function ReviewSplit({
           minimumSize={MIN_BAND_HEIGHT}
           secondMinimumSize={MIN_CODE_HEIGHT}
           area={areaAlong("rows")}
-          onDrag={(bandShare) => showShares(shares.listShare, bandShare)}
+          onDrag={(bandShare) => showShares(shares.listShare, bandShare, shares.stackedListShare)}
           onChange={shares.setBandShare}
         />
       )}

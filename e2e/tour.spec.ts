@@ -202,6 +202,28 @@ test("a tour walks through the code as it is, or through what the task changed w
     await view.getByRole("button", { name: "Beside the chat" }).click();
   });
 
+  await test.step("in a narrow view the stacked list divider resizes its height across Files and Flow, stays after a reload, and double-click resets it", async () => {
+    await view.getByRole("tab", { name: /Files/ }).click();
+    const divider = view.getByRole("separator", { name: "Resize the list" });
+    await expect(divider).toBeVisible();
+    await expect(divider).toHaveAttribute("aria-orientation", "horizontal");
+    const list = view.locator(".review-list");
+    const before = (await list.boundingBox())!;
+    await dragBy(page, divider, 0, 120);
+    const dragged = (await list.boundingBox())!;
+    expect(dragged.height).toBeGreaterThan(before.height + 100);
+
+    await view.getByRole("tab", { name: /Flow/ }).click();
+    await expect.poll(async () => Math.abs((await list.boundingBox())!.height - dragged.height)).toBeLessThan(3);
+
+    await page.reload();
+    await view.getByRole("tab", { name: /Files/ }).click();
+    await expect.poll(async () => Math.abs((await list.boundingBox())!.height - dragged.height)).toBeLessThan(3);
+
+    await divider.dblclick();
+    await expect.poll(async () => Math.abs((await list.boundingBox())!.height - before.height)).toBeLessThan(3);
+  });
+
   await test.step("selected lines go to the agent as a question about the tour, with no review to update", async () => {
     await page.keyboard.press("2");
     await view.locator(".code-row.added .line-number").click();
