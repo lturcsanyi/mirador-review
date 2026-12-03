@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { callPluginTool, helpers, installThisPlugin, testHost, untilWalkthroughPainted } from "./mirador.ts";
+import { callPluginTool, helpers, installThisPlugin, placeWalkthrough, testHost, untilWalkthroughPainted } from "./mirador.ts";
 
 const { addWorkspace, openCanvasHistory, openPluginDetail, openPlugins, primaryModifier, signIn, startConversation, waitForTurnToEnd, workspaceCard, walkthroughView } = helpers;
 const { bunProgramPath, programOnRegistryPath, TestHost, writeBunProgram } = testHost;
@@ -212,15 +212,15 @@ test("a review opens full screen; the user tours the flow, moves through changes
       const box = (await locator.boundingBox())!;
       return box.x + box.width;
     };
-    for (const mode of ["Beside the chat", "Full screen"]) {
-      await view.getByRole("button", { name: mode }).click();
+    for (const mode of ["Beside the chat", "Full screen"] as const) {
+      await placeWalkthrough(page, mode);
       expect(await rightEdge(table)).toBeLessThanOrEqual(await rightEdge(view.locator(".overview-story")));
       expect(await table.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
     }
   });
 
   await test.step("a long verdict in the canvas bar gives way to the title and the bar's buttons", async () => {
-    await view.getByRole("button", { name: "Beside the chat" }).click();
+    await placeWalkthrough(page, "Beside the chat");
     const bar = canvasPane(page).locator(".canvas-header");
     const fullyShown = (locator: Locator) =>
       locator.evaluate((element) => {
@@ -236,14 +236,12 @@ test("a review opens full screen; the user tours the flow, moves through changes
     expect(await rightEdge(bar.getByRole("button", { name: "Hide" }))).toBeLessThanOrEqual(await rightEdge(bar));
     await expect(bar.locator(".canvas-outcome")).toHaveText("Request changes");
     await expect(bar.locator(".canvas-outcome")).toHaveCSS("font-weight", "400");
-    await view.getByRole("button", { name: "Full screen" }).click();
+    await placeWalkthrough(page, "Full screen");
   });
 
   await test.step("the bar's button puts the review beside the chat and back", async () => {
-    await view.getByRole("button", { name: "Beside the chat" }).click();
-    await expect(canvasPane(page)).not.toHaveClass(/fullscreen/);
-    await view.getByRole("button", { name: "Full screen" }).click();
-    await expect(canvasPane(page)).toHaveClass(/fullscreen/);
+    await placeWalkthrough(page, "Beside the chat");
+    await placeWalkthrough(page, "Full screen");
   });
 
   await test.step("the flow tour steps through the code with the anchored lines marked", async () => {
@@ -593,7 +591,7 @@ test("coming back to a review's conversation shows the review as the user left i
   await untilWalkthroughPainted(page);
   await expect(findingsTab).toBeVisible();
   const besideTheChat = view.getByRole("button", { name: "Beside the chat" });
-  if (await besideTheChat.isVisible()) await besideTheChat.click();
+  if (await besideTheChat.isVisible()) await placeWalkthrough(page, "Beside the chat");
 
   await findingsTab.click();
   await page.keyboard.press("j");

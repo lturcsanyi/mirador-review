@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { callPluginTool, helpers, installThisPlugin, testHost, untilWalkthroughPainted } from "./mirador.ts";
+import { callPluginTool, helpers, installThisPlugin, placeWalkthrough, testHost, untilWalkthroughPainted } from "./mirador.ts";
 
 const { addWorkspace, primaryModifier, signIn, startConversation, walkthroughView } = helpers;
 const { TestHost } = testHost;
@@ -173,7 +173,7 @@ test("Cmd+F in a review finds in the code of every changed file, stepping on fro
   });
 
   await test.step("Cmd+F outside the review still finds in the conversation", async () => {
-    await view.getByRole("button", { name: "Beside the chat" }).click();
+    await placeWalkthrough(page, "Beside the chat");
     await page.locator(".composer:visible textarea").click();
     await page.keyboard.press(`${mod}+KeyF`);
     await expect(page.getByRole("textbox", { name: "Find in this conversation" })).toBeFocused();

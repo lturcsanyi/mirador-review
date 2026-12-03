@@ -24,8 +24,16 @@ export function installThisPlugin(host: TestHost) {
 export const callPluginTool = (host: TestHost, conversationId: string, tool: string, input: Record<string, unknown>) =>
   helpers.callCanvasTool(host, conversationId, "use_tool", { tool, input });
 
-/** Waits for a review or tour to show and its frame to paint twice, as a click right after it first draws can go nowhere. */
+/** Waits for a review or tour to show and its frame to paint twice, as input right after it draws, or moves to full screen or beside the chat, can go nowhere. */
 export async function untilWalkthroughPainted(page: Page) {
   await expect(helpers.walkthroughView(page).locator(".review")).toBeVisible();
   await helpers.untilFramePainted(page, page.locator(".canvas-panel:visible .canvas-body > .canvas-frame.plugin iframe"));
+}
+
+/** Puts the review or tour over the whole workspace or beside the chat with its own button, and waits until it is painted there. */
+export async function placeWalkthrough(page: Page, where: "Full screen" | "Beside the chat") {
+  await helpers.walkthroughView(page).getByRole("button", { name: where }).click();
+  const canvasPane = expect(page.locator('[data-pane="canvas"]'));
+  await (where === "Full screen" ? canvasPane : canvasPane.not).toHaveClass(/fullscreen/);
+  await untilWalkthroughPainted(page);
 }

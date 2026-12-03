@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { callPluginTool, helpers, installThisPlugin, testHost, untilWalkthroughPainted } from "./mirador.ts";
+import { callPluginTool, helpers, installThisPlugin, placeWalkthrough, testHost, untilWalkthroughPainted } from "./mirador.ts";
 
 const { addWorkspace, signIn, startConversation, walkthroughView, workspaceCard } = helpers;
 const { TestHost, writeBunProgram } = testHost;
@@ -67,8 +67,6 @@ const tour = (change: Record<string, unknown> = {}) => ({
   ...change,
 });
 
-const canvasPane = (page: Page) => page.locator('[data-pane="canvas"]');
-
 async function dragBy(page: Page, handle: Locator, deltaX: number, deltaY: number) {
   const box = (await handle.boundingBox())!;
   const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
@@ -124,8 +122,7 @@ test("a tour walks through the code as it is, or through what the task changed w
 
   await test.step("in a wide view the steps and the explanation sit side by side, and the code takes the whole width below them", async () => {
     await page.keyboard.press("2");
-    await view.getByRole("button", { name: "Full screen" }).click();
-    await expect(canvasPane(page)).toHaveClass(/fullscreen/);
+    await placeWalkthrough(page, "Full screen");
     const boxOf = async (locator: Locator) => (await locator.boundingBox())!;
     const [whole, steps, explanation, code] = await Promise.all([view, view.locator(".review-list"), view.locator(".flow-step-say"), view.locator(".flow-step .code-block")].map(boxOf));
     expect(whole.width).toBeGreaterThanOrEqual(900);
@@ -169,7 +166,7 @@ test("a tour walks through the code as it is, or through what the task changed w
     expect(list.height / split.height).toBeLessThan(0.55);
     expect(await steps.evaluate((element) => element.scrollHeight > element.clientHeight), "the steps scroll").toBe(true);
     expect((code.y - split.y) / split.height, "the code starts halfway down").toBeLessThan(0.56);
-    await view.getByRole("button", { name: "Beside the chat" }).click();
+    await placeWalkthrough(page, "Beside the chat");
   });
 
   await test.step("with since, the steps mark what changed and the Files tab shows the diff, in tour order, with the rest of a file as it was published, even after git gc", async () => {
@@ -197,13 +194,13 @@ test("a tour walks through the code as it is, or through what the task changed w
   });
 
   await test.step("in a wide view the Files tab's list has the same divider, and the width the Flow tab's list was given", async () => {
-    await view.getByRole("button", { name: "Full screen" }).click();
+    await placeWalkthrough(page, "Full screen");
     await expect(view.getByRole("separator", { name: "Resize the list" })).toBeVisible();
     const files = (await view.locator(".review-list").boundingBox())!;
     await view.getByRole("tab", { name: /Flow/ }).click();
     const steps = (await view.locator(".review-list").boundingBox())!;
     expect(Math.abs(files.width - steps.width)).toBeLessThan(2);
-    await view.getByRole("button", { name: "Beside the chat" }).click();
+    await placeWalkthrough(page, "Beside the chat");
   });
 
   await test.step("in a narrow view the stacked list divider resizes its height across Files and Flow, stays after a reload, and double-click resets it", async () => {
