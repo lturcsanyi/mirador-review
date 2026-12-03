@@ -120,6 +120,10 @@ select {
   padding: 6px 8px;
 }
 
+textarea {
+  resize: vertical;
+}
+
 /* The open list is drawn by the browser, which can paint it light while the options inherit a dark theme's light text */
 option {
   background: var(--panel);
@@ -1738,7 +1742,6 @@ input.rename {
 
 .ask-about-lines textarea {
   font: inherit;
-  resize: vertical;
 }
 
 .ask-about-actions {

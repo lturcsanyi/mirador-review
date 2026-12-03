@@ -147,6 +147,9 @@ const review = (change: Record<string, unknown> = {}) => ({
 const canvasPane = (page: Page) => page.locator('[data-pane="canvas"]');
 const logLines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : []);
 
+/** How its grip resizes a textarea; a drag in the plugin's frame never reaches the grip, so the spec reads the style it follows. */
+const resizeOf = (textarea: Locator) => textarea.evaluate((element) => getComputedStyle(element).resize);
+
 /** Waits for the review to show and its frame to paint twice, as a click right after it first draws can go nowhere. */
 async function untilReviewPainted(page: Page) {
   await expect(walkthroughView(page).locator(".review")).toBeVisible();
@@ -182,6 +185,10 @@ test("a review opens full screen; the user tours the flow, moves through changes
   const view = walkthroughView(page).locator(".review");
   await expect(view.locator(".verdict")).toHaveText("Request changes: the anonymous fallback skips authentication.");
   await expect(canvasPane(page)).toHaveClass(/fullscreen/);
+
+  await test.step("the Summary's grip makes it taller, never wider than the post panel", async () => {
+    expect(await resizeOf(view.getByRole("textbox", { name: "Summary" }))).toBe("vertical");
+  });
 
   await test.step("the verdict picks how to post, Request changes here, with its reason as the summary; the user leaves it a draft", async () => {
     await expect(view.getByRole("radio", { name: "Request changes" })).toBeChecked();
@@ -319,6 +326,7 @@ test("a review opens full screen; the user tours the flow, moves through changes
     await expect(finding("Unchanged helper").getByRole("button", { name: "Dropped" })).toBeVisible();
     await expect(view.getByRole("tab", { name: /Findings/ }).locator(".tab-count")).toHaveText("2");
     await finding("Empty items").getByRole("button", { name: "Edit" }).click();
+    expect(await resizeOf(finding("Empty items").locator("textarea"))).toBe("vertical");
     await finding("Empty items").locator("textarea").fill("Should this call the items API?");
     await finding("Empty items").getByRole("button", { name: "Save" }).click();
     await expect(finding("Empty items")).toContainText("Should this call the items API?");
