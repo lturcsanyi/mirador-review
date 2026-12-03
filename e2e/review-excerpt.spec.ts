@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { callPluginTool, helpers, installThisPlugin, testHost } from "./mirador.ts";
+import { callPluginTool, helpers, installThisPlugin, testHost, untilWalkthroughPainted } from "./mirador.ts";
 
 const { addWorkspace, primaryModifier, signIn, startConversation, workspaceCard, walkthroughView } = helpers;
 const { TestHost } = testHost;
@@ -52,6 +52,7 @@ test("a finding anchored past the excerpt cap keeps both ends of its range and m
     findings: [longRange, shortRange],
   });
   expect(result).toContain("2 findings");
+  await untilWalkthroughPainted(page);
 
   const view = walkthroughView(page).locator(".review");
   await view.getByRole("tab", { name: /Findings/ }).click();
@@ -94,6 +95,7 @@ test("a question about an anchor with a gap writes the gap as a hunk-style line,
     flow: [],
     findings: [longRange],
   });
+  await untilWalkthroughPainted(page);
 
   const view = walkthroughView(page).locator(".review");
   await view.getByRole("tab", { name: /Findings/ }).click();

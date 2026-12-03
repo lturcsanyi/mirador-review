@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { callPluginTool, helpers, installThisPlugin, testHost } from "./mirador.ts";
+import { callPluginTool, helpers, installThisPlugin, testHost, untilWalkthroughPainted } from "./mirador.ts";
 
 const { addWorkspace, primaryModifier, signIn, startConversation, walkthroughView } = helpers;
 const { TestHost } = testHost;
@@ -70,6 +70,7 @@ test("Cmd+F in a review finds in the code of every changed file, stepping on fro
   await addWorkspace(page, host.projectDir);
   const conversationId = await startConversation(page);
   await callPluginTool(host, conversationId, "review", { title: "Needles", repository: host.projectDir, base: "main", verdict: "Approve.", summary: "Adds needles.", flow: [], findings: [] });
+  await untilWalkthroughPainted(page);
   const view = walkthroughView(page).locator(".review");
   const bar = view.getByRole("search");
   const query = bar.getByRole("textbox", { name: "Find in the changed files" });

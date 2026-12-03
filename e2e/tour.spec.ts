@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { callPluginTool, helpers, installThisPlugin, testHost } from "./mirador.ts";
+import { callPluginTool, helpers, installThisPlugin, testHost, untilWalkthroughPainted } from "./mirador.ts";
 
 const { addWorkspace, signIn, startConversation, walkthroughView, workspaceCard } = helpers;
 const { TestHost, writeBunProgram } = testHost;
@@ -106,6 +106,7 @@ test("a tour walks through the code as it is, or through what the task changed w
 
   await test.step("a tour of the code as it is has no files, findings or verdict, and shows a file git ignores too", async () => {
     expect(await callPluginTool(host, conversationId, "tour", tour())).toMatch(/^Shown to the user as tour .*: 2 flow steps\.$/);
+    await untilWalkthroughPainted(page);
     await expect(view.getByRole("tab")).toHaveText([/Overview/, /Flow/]);
     await expect(view.locator(".overview-story")).toContainText("loads the user's items");
     await expect(view.locator(".verdict")).toHaveCount(0);
@@ -158,6 +159,8 @@ test("a tour walks through the code as it is, or through what the task changed w
   await test.step("a long list of steps scrolls within its half, and the code keeps its place below", async () => {
     const manySteps = Array.from({ length: 15 }, (_, index) => ({ title: `Step ${index + 1}`, at: "service.ts:1-4", say: "Short." }));
     await callPluginTool(host, conversationId, "tour", tour({ flow: manySteps }));
+    await expect(view.getByRole("tab", { name: /Flow/ }).locator(".tab-count")).toHaveText("15");
+    await untilWalkthroughPainted(page);
     await view.getByRole("tab", { name: /Flow/ }).click();
     const steps = view.locator(".review-list");
     await expect(steps.getByRole("button")).toHaveCount(15);
@@ -181,6 +184,7 @@ test("a tour walks through the code as it is, or through what the task changed w
     await expect(view.getByRole("tab")).toHaveText([/Overview/, /Flow/, /Files/]);
     await expect(view.locator(".review-stats")).toContainText("2 files changed");
     await expect(view.locator(".review-stats")).toContainText("since HEAD");
+    await untilWalkthroughPainted(page);
     await page.keyboard.press("2");
     await expect(view.locator(".code-row.added")).toHaveText([/authenticate\(request\) \?\? anonymous\(\);$/]);
     await expect(view.locator(".code-row.removed")).toHaveText([/const user = authenticate\(request\);$/]);
@@ -248,6 +252,7 @@ test("a tour walks through the code as it is, or through what the task changed w
 
     expect(result).toMatch(/, 4 files changed since HEAD\.$/);
     await expect(view.locator(".review-stats")).toContainText("4 files changed");
+    await untilWalkthroughPainted(page);
     await page.keyboard.press("3");
     await expect(view.locator(".review-list .file-name")).toContainText(["windows.ts"]);
   });
@@ -264,6 +269,7 @@ test("a file path in a tour's text is a link that opens the file, as in the chat
   const summaryText = "The routes are listed in `docs/routes.md`, built by `npm run build`.";
   const shown = await callPluginTool(host, conversationId, "tour", { title: "Where routes are listed", folder: host.projectDir, summary: summaryText, flow: [{ title: "The list", at: "docs/routes.md:1", say: "One heading." }] });
   expect(shown).toContain("Shown to the user");
+  await untilWalkthroughPainted(page);
   const summary = walkthroughView(page).locator(".overview-story");
   await expect(summary.locator("button.file-link", { hasText: "npm run build" })).toHaveCount(0);
   await summary.getByRole("button", { name: "docs/routes.md", exact: true }).click();

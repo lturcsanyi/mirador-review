@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { callPluginTool, helpers, installThisPlugin, testHost } from "./mirador.ts";
+import { callPluginTool, helpers, installThisPlugin, testHost, untilWalkthroughPainted } from "./mirador.ts";
 
 const { addWorkspace, signIn, startConversation, walkthroughView } = helpers;
 const { TestHost } = testHost;
@@ -40,6 +40,7 @@ test("the lines above a file's first change can all be shown, a few at a time or
   await addWorkspace(page, host.projectDir);
   const conversationId = await startConversation(page);
   await callPluginTool(host, conversationId, "review", { title: "Changed lines", repository: host.projectDir, base: "main", verdict: "Approve.", summary: "Changes a line in each file.", flow: [], findings: [] });
+  await untilWalkthroughPainted(page);
   const view = walkthroughView(page).locator(".review");
   await view.getByRole("tab", { name: /Files/ }).click();
   const firstHunk = view.locator(".hunk").first();

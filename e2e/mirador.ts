@@ -1,5 +1,6 @@
 import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
+import { expect, type Page } from "@playwright/test";
 
 /** Mirador's checkout, whose test host and helpers the specs use; by default it sits next to this one. */
 export const miradorDir = process.env.MIRADOR_DIR ?? join(import.meta.dirname, "..", "..", "visualized-claude-sessions");
@@ -22,3 +23,9 @@ export function installThisPlugin(host: TestHost) {
 /** Runs one of this plugin's tools as the agent does, through use_tool, since they are not in its tool list. */
 export const callPluginTool = (host: TestHost, conversationId: string, tool: string, input: Record<string, unknown>) =>
   helpers.callCanvasTool(host, conversationId, "use_tool", { tool, input });
+
+/** Waits for a review or tour to show and its frame to paint twice, as a click right after it first draws can go nowhere. */
+export async function untilWalkthroughPainted(page: Page) {
+  await expect(helpers.walkthroughView(page).locator(".review")).toBeVisible();
+  await helpers.untilFramePainted(page, page.locator(".canvas-panel:visible .canvas-body > .canvas-frame.plugin iframe"));
+}

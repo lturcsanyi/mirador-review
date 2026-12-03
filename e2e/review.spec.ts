@@ -2,9 +2,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { callPluginTool, helpers, installThisPlugin, testHost } from "./mirador.ts";
+import { callPluginTool, helpers, installThisPlugin, testHost, untilWalkthroughPainted } from "./mirador.ts";
 
-const { addWorkspace, openCanvasHistory, openPluginDetail, openPlugins, primaryModifier, signIn, startConversation, untilFramePainted, waitForTurnToEnd, workspaceCard, walkthroughView } = helpers;
+const { addWorkspace, openCanvasHistory, openPluginDetail, openPlugins, primaryModifier, signIn, startConversation, waitForTurnToEnd, workspaceCard, walkthroughView } = helpers;
 const { bunProgramPath, programOnRegistryPath, TestHost, writeBunProgram } = testHost;
 
 const host = new TestHost({ fakePrograms: true });
@@ -150,12 +150,6 @@ const logLines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8"
 /** How its grip resizes a textarea; a drag in the plugin's frame never reaches the grip, so the spec reads the style it follows. */
 const resizeOf = (textarea: Locator) => textarea.evaluate((element) => getComputedStyle(element).resize);
 
-/** Waits for the review to show and its frame to paint twice, as a click right after it first draws can go nowhere. */
-async function untilReviewPainted(page: Page) {
-  await expect(walkthroughView(page).locator(".review")).toBeVisible();
-  await untilFramePainted(page, page.locator(".canvas-panel:visible .canvas-body > .canvas-frame.plugin iframe"));
-}
-
 test.beforeAll(async () => {
   writeFakePrograms(createChange());
   installThisPlugin(host);
@@ -182,6 +176,7 @@ test("a review opens full screen; the user tours the flow, moves through changes
   const result = await callPluginTool(host, conversationId, "review", review());
   expect(result).toContain("2 changed files, 2 flow steps and 3 findings");
   expect(result).toContain("cannot be posted as line comments: finding 2");
+  await untilWalkthroughPainted(page);
   const view = walkthroughView(page).locator(".review");
   await expect(view.locator(".verdict")).toHaveText("Request changes: the anonymous fallback skips authentication.");
   await expect(canvasPane(page)).toHaveClass(/fullscreen/);
@@ -412,7 +407,7 @@ test("a re-review answers the pull request's conversations; the one the agent su
     { conversation: "PRRT_2", body: "Still there." },
   ];
   expect(await callPluginTool(host, conversationId, "review", review({ findings: [], answers }))).toContain("2 answers to conversations");
-  await untilReviewPainted(page);
+  await untilWalkthroughPainted(page);
   const fallback = view.locator(".answer", { hasText: "Why the anonymous fallback?" });
   const typo = view.locator(".answer", { hasText: "Typo in fetchItems" });
 
@@ -465,6 +460,7 @@ test("the agent rewords one comment in place: the user stays on the finding they
 
   const published = await callPluginTool(host, conversationId, "review", review());
   expect(published).toContain('call update_review with these ids: finding-1 "Anonymous fallback" at service.ts:2; finding-2 "Unchanged helper"');
+  await untilWalkthroughPainted(page);
   await view.getByRole("tab", { name: /Findings/ }).click();
   await finding("Unchanged helper").getByRole("button", { name: "Kept" }).click();
   await page.keyboard.press("j");
@@ -557,6 +553,7 @@ test("each finding shows the number the agent knows it by, with a gap where one 
     removeFindings: ["finding-2"],
     addFindings: [{ severity: "nit", checked: "plausible", at: "items.ts:1", title: "Return type", body: "Worth typing the items?" }],
   });
+  await untilWalkthroughPainted(page);
   const numbered = { "Anonymous fallback": "#1", "Empty items": "#3", "Return type": "#4" };
 
   await test.step("in the Findings tab", async () => {
@@ -593,6 +590,7 @@ test("coming back to a review's conversation shows the review as the user left i
     body: "A comment long enough to take a few lines of the findings list.\n\n".repeat(4),
   }));
   await callPluginTool(host, conversationId, "review", review({ title: "Many findings", findings: manyFindings }));
+  await untilWalkthroughPainted(page);
   await expect(findingsTab).toBeVisible();
   const besideTheChat = view.getByRole("button", { name: "Beside the chat" });
   if (await besideTheChat.isVisible()) await besideTheChat.click();
@@ -653,6 +651,7 @@ test("with no gh on the machine, the Post panel says to install it, and Post wai
   renameSync(fakeGh, putAway);
   try {
     await callPluginTool(host, conversationId, "review", review());
+    await untilWalkthroughPainted(page);
     await leaveAsDraft(view);
     await expect(hint).toContainText("Posting needs the GitHub CLI, and no gh was found. Install it, then run gh auth login --hostname ghe.example.com.");
     await expect(hint.getByRole("link", { name: "Install it" })).toHaveAttribute("href", "https://cli.github.com");
@@ -674,8 +673,10 @@ test("once the pull request moved on, every page showing the review says so in p
   if (await addProject.isVisible()) await addWorkspace(page, host.projectDir);
   const conversationId = await startConversation(page);
   await callPluginTool(host, conversationId, "review", review());
+  await untilWalkthroughPainted(page);
   const otherPage = await page.context().newPage();
   await otherPage.goto(page.url());
+  await untilWalkthroughPainted(otherPage);
   const reviewed = git("rev-parse", "HEAD");
   const pushed = "5c14edd6b1a2b3c4d5e6f708192a3b4c5d6e7f80";
   const postPanel = (showing: Page) => walkthroughView(showing).locator(".review .post-panel");
@@ -713,6 +714,7 @@ test("a pending review the user started on another commit is named above Post wi
   if (await addProject.isVisible()) await addWorkspace(page, host.projectDir);
   const conversationId = await startConversation(page);
   await callPluginTool(host, conversationId, "review", review());
+  await untilWalkthroughPainted(page);
   const reviewed = git("rev-parse", "HEAD");
   const postPanel = walkthroughView(page).locator(".review .post-panel");
   const post = postPanel.getByRole("button", { name: "Post 2 findings to the pull request" });
@@ -746,6 +748,7 @@ test("a post that fails as a whole says why above Post on every page showing the
   if (await addProject.isVisible()) await addWorkspace(page, host.projectDir);
   const conversationId = await startConversation(page);
   await callPluginTool(host, conversationId, "review", review());
+  await untilWalkthroughPainted(page);
   const otherPage = await page.context().newPage();
   await otherPage.goto(page.url());
   const postPanel = (showing: Page) => walkthroughView(showing).locator(".review .post-panel");
@@ -780,7 +783,7 @@ test("Approve submits the review with its comments; a refusal keeps them posted 
   if (await addProject.isVisible()) await addWorkspace(page, host.projectDir);
   const conversationId = await startConversation(page);
   await callPluginTool(host, conversationId, "review", review({ verdict: "Approve: two small questions." }));
-  await untilReviewPainted(page);
+  await untilWalkthroughPainted(page);
   const postPanel = walkthroughView(page).locator(".review .post-panel");
   const summary = postPanel.getByRole("textbox", { name: "Summary" });
   const submitted = () =>
@@ -833,6 +836,7 @@ test("a review with nothing to comment on says so on its Findings tab, links its
   if (await addProject.isVisible()) await addWorkspace(page, host.projectDir);
   const conversationId = await startConversation(page);
   await callPluginTool(host, conversationId, "review", review({ verdict: "Approve: a small, correct fix.", findings: [] }));
+  await untilWalkthroughPainted(page);
   const view = walkthroughView(page);
   await expect(canvasPane(page).locator(".canvas-header .canvas-outcome")).toHaveText("Approve");
   await view.getByRole("tab", { name: /Findings/ }).click();
