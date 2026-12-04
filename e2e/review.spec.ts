@@ -315,9 +315,10 @@ test("a review opens full screen; the user tours the flow, moves through changes
       return box.x + box.width;
     };
     expect(await rightEdge(footer) - (await rightEdge(footer.locator("button").last()))).toBeLessThan(2);
-    await finding("Unchanged helper").getByRole("button", { name: "Kept" }).click();
-    await expect(finding("Unchanged helper").getByRole("button", { name: "Dropped" })).toBeVisible();
-    await expect(view.getByRole("tab", { name: /Findings/ }).locator(".tab-count")).toHaveText("2");
+    await finding("Unchanged helper").getByRole("button", { name: "Drop", exact: true }).click();
+    await expect(finding("Unchanged helper").getByRole("button", { name: "Drop", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(finding("Unchanged helper").getByRole("button", { name: "Keep", exact: true })).toHaveAttribute("aria-pressed", "false");
+    await expect(view.getByRole("tab", { name: /Findings/ }).locator(".tab-count")).toHaveText("2/3");
     await finding("Empty items").getByRole("button", { name: "Edit" }).click();
     expect(await resizeOf(finding("Empty items").locator("textarea"))).toBe("vertical");
     await finding("Empty items").locator("textarea").fill("Should this call the items API?");
@@ -356,10 +357,11 @@ test("a review opens full screen; the user tours the flow, moves through changes
     );
     expect(again).toContain("Dropped by the user: finding 2.");
     expect(again).toContain("Already on the pull request as posted, so change those there: finding 1, finding 3.");
+    await untilWalkthroughPainted(page);
     await view.getByRole("tab", { name: /Findings/ }).click();
     const finding = (title: string) => view.locator(".finding", { hasText: title });
     await expect(finding("Unchanged helper")).toContainText("Could this read the request header instead?");
-    await expect(finding("Unchanged helper").getByRole("button", { name: "Dropped" })).toBeVisible();
+    await expect(finding("Unchanged helper").getByRole("button", { name: "Drop", exact: true })).toHaveAttribute("aria-pressed", "true");
     await expect(finding("Empty items")).toContainText("Should this call the items API?");
     await expect(finding("Empty items")).toContainText("On the pull request");
     await expect(finding("Anonymous fallback")).toContainText("On the pull request");
@@ -460,8 +462,7 @@ test("the agent rewords one comment in place: the user stays on the finding they
   expect(published).toContain('call update_review with these ids: finding-1 "Anonymous fallback" at service.ts:2; finding-2 "Unchanged helper"');
   await untilWalkthroughPainted(page);
   await view.getByRole("tab", { name: /Findings/ }).click();
-  await finding("Unchanged helper").getByRole("button", { name: "Kept" }).click();
-  await page.keyboard.press("j");
+  await finding("Unchanged helper").getByRole("button", { name: "Drop", exact: true }).click();
   await page.keyboard.press("j");
   await expect(view.locator(".finding.selected .finding-title")).toHaveText("Empty items");
 
@@ -479,7 +480,7 @@ test("the agent rewords one comment in place: the user stays on the finding they
     await expect(finding("Anonymous fallback")).not.toHaveClass(/agent-edited/);
     await expect(view.getByRole("tab", { name: /Findings/ })).toHaveAttribute("aria-selected", "true");
     await expect(view.locator(".finding.selected .finding-title")).toHaveText("Empty items");
-    await expect(finding("Unchanged helper").getByRole("button", { name: "Dropped" })).toBeVisible();
+    await expect(finding("Unchanged helper").getByRole("button", { name: "Drop", exact: true })).toHaveAttribute("aria-pressed", "true");
     await expect(finding("Empty items")).not.toHaveClass(/agent-edited/);
     await expect((await openCanvasHistory(page)).locator(".history-entry")).toHaveCount(1);
   });
@@ -849,4 +850,89 @@ test("a review with nothing to comment on says so on its Findings tab, links its
   await view.getByRole("tab", { name: /Overview/ }).click();
   await expect(view.locator(".verdict")).toHaveText("Approve: a small, correct fix.");
   await expect(view.locator(".review-stats").getByRole("link", { name: "team/shop pull 7" })).toHaveAttribute("href", PULL_REQUEST);
+});
+
+test("review triage UX: Keep/Drop from Overview, Flow finding badges, Findings filters & bulk actions, keyboard x/e, and quick Post jump", async ({ page }) => {
+  await signIn(page, host);
+  const conversationId = await startConversation(page);
+  const view = walkthroughView(page).locator(".review");
+  const finding = (title: string) => view.locator(".finding", { hasText: title });
+
+  const base = review();
+  await callPluginTool(
+    host,
+    conversationId,
+    "review",
+    review({
+      findings: [
+        ...base.findings,
+        { severity: "nit", checked: "plausible", at: "items.ts:1", title: "Return type nit", body: "Worth typing the return?" },
+      ],
+    }),
+  );
+  await untilWalkthroughPainted(page);
+
+  await test.step("Overview shows a semantic verdict tone and lets the user Keep/Drop findings inline", async () => {
+    await expect(view.locator(".verdict")).toHaveClass(/verdict-request-changes/);
+    const nitRow = view.locator(".overview-finding-group li", { hasText: "Return type nit" });
+    await nitRow.getByRole("button", { name: "Drop", exact: true }).click();
+    await expect(nitRow).toHaveClass(/dropped/);
+    await expect(view.getByRole("tab", { name: /Findings/ }).locator(".tab-count")).toHaveText("3/4");
+    await nitRow.getByRole("button", { name: "Keep", exact: true }).click();
+    await expect(view.getByRole("tab", { name: /Findings/ }).locator(".tab-count")).toHaveText("4");
+  });
+
+  await test.step("Flow tour highlights findings on matching steps and jumps straight to them", async () => {
+    await view.getByRole("tab", { name: /Flow/ }).click();
+    await expect(view.locator(".review-list .step-finding-badge").first()).toBeVisible();
+    await view.locator(".flow-step-nav").getByRole("button", { name: "Next →" }).click();
+    await expect(view.locator(".flow-step-counter")).toHaveText("2 / 2");
+    await view.locator(".flow-step-nav").getByRole("button", { name: "← Previous" }).click();
+    const pill = view.locator(".flow-finding-pill", { hasText: "Anonymous fallback" });
+    await expect(pill).toBeVisible();
+    await pill.click();
+    await expect(view.getByRole("tab", { name: /Findings/ })).toHaveAttribute("aria-selected", "true");
+    await expect(finding("Anonymous fallback")).toHaveClass(/selected/);
+  });
+
+  await test.step("Findings toolbar filters by severity/status and supports bulk Drop nits and Keep all", async () => {
+    const toolbar = view.getByRole("toolbar", { name: "Filter and triage findings" });
+    await toolbar.getByRole("button", { name: /Drop nits/ }).click();
+    await expect(finding("Return type nit").getByRole("button", { name: "Drop", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(finding("Unchanged helper").getByRole("button", { name: "Drop", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(view.getByRole("tab", { name: /Findings/ }).locator(".tab-count")).toHaveText("2/4");
+
+    await toolbar.getByRole("button", { name: /^Blocker/ }).click();
+    await expect(view.locator(".finding")).toHaveCount(1);
+    await expect(finding("Anonymous fallback")).toBeVisible();
+
+    await toolbar.getByRole("button", { name: /^Dropped/ }).click();
+    await expect(view.locator(".finding")).toHaveCount(2);
+    await expect(finding("Return type nit")).toBeVisible();
+
+    await toolbar.getByRole("button", { name: /Keep all/ }).click();
+    await expect(view.locator(".findings-filter-empty")).toBeVisible();
+    await view.getByRole("button", { name: "Show all findings" }).click();
+    await expect(view.locator(".finding")).toHaveCount(4);
+  });
+
+  await test.step("keyboard shortcuts x and e triage and edit the selected finding, and quick Post jump works from Files", async () => {
+    await finding("Anonymous fallback").click();
+    await page.keyboard.press("x");
+    await expect(finding("Anonymous fallback").getByRole("button", { name: "Drop", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("x");
+    await expect(finding("Anonymous fallback").getByRole("button", { name: "Keep", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(view.locator(".review-keys")).toContainText("keep/drop");
+
+    await page.keyboard.press("e");
+    await expect(finding("Anonymous fallback").locator("textarea")).toBeVisible();
+    await finding("Anonymous fallback").getByRole("button", { name: "Cancel" }).click();
+
+    await view.getByRole("tab", { name: /Files/ }).click();
+    await view.locator(".review-bar .post-jump").click();
+    await expect(view.getByRole("tab", { name: /Findings/ })).toHaveAttribute("aria-selected", "true");
+    await expect(view.locator(".post-panel")).toBeVisible();
+    await expect(view.locator(".post-as-segmented")).toContainText("Private");
+    await expect(view.locator(".post-as-segmented")).toContainText("Submit publicly");
+  });
 });

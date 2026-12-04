@@ -945,6 +945,28 @@ input.rename {
   color: var(--muted);
 }
 
+.post-jump {
+  font-size: calc(12px * var(--font-scale));
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+
+.post-jump.has-items {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.post-jump.has-items:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 18%, var(--panel));
+}
+
+.post-jump.submitted {
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+  color: var(--ok);
+}
+
 .review-body {
   flex: 1;
   min-height: 0;
@@ -1123,16 +1145,85 @@ input.rename {
   margin-bottom: 10px;
 }
 
+.step-finding-badge {
+  --severity: var(--faint);
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: calc(10.5px * var(--font-scale));
+  font-weight: 700;
+  background: color-mix(in srgb, var(--severity) 16%, transparent);
+  color: var(--severity);
+}
+
+.flow-step-findings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.flow-finding-pill {
+  --severity: var(--faint);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--severity) 38%, var(--border));
+  background: color-mix(in srgb, var(--severity) 8%, var(--panel));
+  font-size: calc(12px * var(--font-scale));
+  text-align: left;
+}
+
+.flow-finding-pill:hover {
+  background: color-mix(in srgb, var(--severity) 15%, var(--panel));
+}
+
+.flow-finding-pill.dropped {
+  opacity: 0.58;
+  text-decoration: line-through;
+}
+
+.flow-finding-title {
+  font-weight: 500;
+}
+
 .flow-step-nav {
   display: flex;
-  gap: 8px;
+  align-items: center;
+  gap: 10px;
   margin-top: 10px;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--border);
+}
+
+.flow-progress {
+  flex: 1;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  overflow: hidden;
+  min-width: 48px;
+}
+
+.flow-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 150ms ease;
+}
+
+.flow-step-counter {
+  font-size: calc(11.5px * var(--font-scale));
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
 /* The steps and the step's explanation side by side on top, the code below them across the whole width, so its lines wrap less. */
 @container review (min-width: 900px) {
   .review-split.flow-tour {
-    grid-template-rows: minmax(0, var(--flow-band)) var(--splitter-width) minmax(0, var(--flow-code));
+    grid-template-rows: minmax(0, var(--flow-band)) var(--splitter-width) minmax(0, var(--flow-code)) auto;
   }
 
   .flow-tour > .flow-step {
@@ -1172,8 +1263,15 @@ input.rename {
     align-self: start;
     overflow: auto;
     min-height: 0;
-    max-height: calc(100% - 18px);
-    margin: 4px 14px 14px;
+    max-height: calc(100% - 14px);
+    margin: 4px 14px 10px;
+  }
+
+  .flow-tour .flow-step-nav {
+    grid-area: 4 / 1 / 5 / -1;
+    margin: 0;
+    padding: 7px 14px;
+    background: var(--panel);
   }
 }
 
@@ -1405,20 +1503,41 @@ input.rename {
 }
 
 .finding.dropped {
-  opacity: 0.55;
+  border-left-color: var(--border);
+  background: color-mix(in srgb, var(--panel-2) 55%, var(--panel));
+}
+
+.finding.dropped > header,
+.finding.dropped > .markdown,
+.finding.dropped > .evidence,
+.finding.dropped > .code-block,
+.finding.dropped > .conversation-comments,
+.finding.dropped > .answer-body {
+  opacity: 0.5;
+}
+
+.finding.dropped .finding-title {
+  text-decoration: line-through;
 }
 
 .finding header {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
   gap: 4px 8px;
-  margin-bottom: 4px;
+  margin-bottom: 6px;
+}
+
+.finding-anchor {
+  margin-left: auto;
 }
 
 .review .severity {
   color: var(--severity);
-  font-size: calc(11px * var(--font-scale));
+  background: color-mix(in srgb, var(--severity) 13%, transparent);
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: calc(10.5px * var(--font-scale));
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.03em;
@@ -1450,25 +1569,76 @@ input.rename {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px 12px;
-  margin-top: 6px;
+  gap: 6px 10px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
   font-size: calc(12px * var(--font-scale));
 }
 
-.finding footer button.link {
-  padding: 0;
-  font-size: calc(12px * var(--font-scale));
+.decision-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
 }
 
-.finding .decision {
-  padding: 1px 10px;
-  border-radius: 999px;
+.decision-option {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 5px;
+  padding: 2px 10px;
   font-size: calc(12px * var(--font-scale));
+  font-weight: 600;
+  line-height: 1.35;
 }
 
-.finding .decision.keep {
-  border-color: color-mix(in srgb, var(--ok) 55%, var(--border));
+.decision-option:hover:not(:disabled):not(.active) {
+  background: var(--row-hover);
+  color: var(--text);
+}
+
+.decision-option.keep.active {
+  background: color-mix(in srgb, var(--ok) 15%, var(--panel));
+  border-color: color-mix(in srgb, var(--ok) 50%, transparent);
   color: var(--ok);
+}
+
+.decision-option.drop.active {
+  background: var(--panel);
+  border-color: color-mix(in srgb, var(--text) 20%, var(--border));
+  color: var(--text);
+}
+
+.decision-toggle.compact .decision-option {
+  padding: 1px 7px;
+  font-size: calc(11px * var(--font-scale));
+}
+
+.card-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.card-action {
+  padding: 3px 9px;
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 500;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+}
+
+.card-action:hover:not(:disabled) {
+  background: var(--panel-2);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
 }
 
 .finding.answer {
@@ -1480,8 +1650,70 @@ input.rename {
   font-size: calc(12px * var(--font-scale));
 }
 
-.answer footer .decision {
-  margin-left: auto;
+.findings-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-2);
+}
+
+.findings-filters,
+.findings-bulk {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.filter-chip {
+  --severity: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 500;
+}
+
+.filter-chip:hover {
+  color: var(--text);
+}
+
+.filter-chip.active {
+  background: color-mix(in srgb, var(--severity) 14%, var(--panel));
+  border-color: color-mix(in srgb, var(--severity) 50%, var(--border));
+  color: var(--severity);
+  font-weight: 600;
+}
+
+.filter-chip-count {
+  font-size: calc(11px * var(--font-scale));
+  opacity: 0.8;
+  font-variant-numeric: tabular-nums;
+}
+
+.findings-filter-empty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  color: var(--muted);
+}
+
+.findings-filter-empty p {
+  margin: 0;
 }
 
 .conversation-state {
@@ -1545,7 +1777,8 @@ input.rename {
   color: var(--danger);
 }
 
-.finding-status.outside {
+.finding-status.outside,
+.finding-status.dropped-note {
   color: var(--muted);
 }
 
@@ -1615,9 +1848,30 @@ input.rename {
 }
 
 .verdict {
-  margin: 0 0 4px;
-  font-size: calc(16px * var(--font-scale));
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--muted);
+  background: var(--panel-2);
+  font-size: calc(15px * var(--font-scale));
   font-weight: 600;
+}
+
+.verdict-request-changes {
+  border-left-color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 30%, var(--border));
+  border-left-width: 3px;
+  background: color-mix(in srgb, var(--danger) 9%, var(--panel));
+  color: color-mix(in srgb, var(--danger) 85%, var(--text));
+}
+
+.verdict-approve {
+  border-left-color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 30%, var(--border));
+  border-left-width: 3px;
+  background: color-mix(in srgb, var(--ok) 9%, var(--panel));
+  color: color-mix(in srgb, var(--ok) 85%, var(--text));
 }
 
 .review-stats {
@@ -1649,22 +1903,38 @@ input.rename {
 
 .overview-finding-group li {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 4px 0;
+}
+
+.overview-finding-info {
+  display: inline-flex;
   align-items: baseline;
   flex-wrap: wrap;
   gap: 2px 8px;
-  padding: 2px 0;
+  flex: 1;
+  min-width: 0;
 }
 
-.overview-finding-group li.dropped {
+.overview-finding-group li.dropped .overview-finding-info {
   opacity: 0.55;
   text-decoration: line-through;
 }
 
 .post-panel {
   margin-top: 14px;
-  padding: 10px 12px;
+  padding: 12px 14px;
   border: 1px solid var(--border);
   border-radius: 8px;
+  background: var(--panel);
+  outline: none;
+}
+
+.post-panel:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
 .review-overview .post-panel h3 {
@@ -1685,9 +1955,9 @@ input.rename {
 
 .post-as {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
-  margin: 0 0 8px;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 10px;
   padding: 0;
   border: none;
   font-size: calc(12.5px * var(--font-scale));
@@ -1695,8 +1965,113 @@ input.rename {
 
 .post-as legend {
   padding: 0;
-  margin-bottom: 4px;
+  margin-bottom: 2px;
   font-weight: 600;
+}
+
+.post-as-segmented {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+}
+
+.post-as-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.post-as-group-label {
+  font-size: calc(10.5px * var(--font-scale));
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.post-as-public-choices {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+}
+
+.draft-group .post-as-option {
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+}
+
+.post-as-option {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  color: var(--muted);
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+}
+
+.post-as-option input[type="radio"] {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.post-as-option:hover {
+  color: var(--text);
+}
+
+.post-as-option:has(input:focus-visible) {
+  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 1px;
+}
+
+.post-as-option.selected {
+  background: var(--panel);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  color: var(--text);
+  font-weight: 600;
+}
+
+.post-as-option.choice-approve.selected {
+  background: color-mix(in srgb, var(--ok) 15%, var(--panel));
+  border-color: color-mix(in srgb, var(--ok) 55%, transparent);
+  color: var(--ok);
+}
+
+.post-as-option.choice-request-changes.selected {
+  background: color-mix(in srgb, var(--danger) 14%, var(--panel));
+  border-color: color-mix(in srgb, var(--danger) 55%, transparent);
+  color: var(--danger);
+}
+
+.post-submit.tone-approve {
+  background: var(--ok);
+  border-color: var(--ok);
+}
+
+.post-submit.tone-approve:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ok) 88%, black);
+}
+
+.post-submit.tone-request-changes {
+  background: var(--danger);
+  border-color: var(--danger);
+}
+
+.post-submit.tone-request-changes:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 88%, black);
 }
 
 .post-as .post-body {

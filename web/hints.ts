@@ -2,21 +2,25 @@
 export const hints = {
   answerCannotResolve: "GitHub does not let you resolve this conversation.",
   answerDecision:
-    "Kept answers go to their conversations on the pull request when you post, as replies on your pending review; dropped ones stay here. Click to switch.",
+    "Keep posts this answer to its conversation on the pull request; Drop keeps it local.",
   answerResolve:
     "Resolve this conversation on GitHub when its answer is posted. The answer waits on your pending review until you submit it, but the conversation shows as resolved to everyone at once.",
   askAndUpdateReview:
     "Ask, and tell the agent to update the parts of the review its answer changes, such as a finding, the tour, the summary or the verdict. They change in place, and the rest stays as you left it.",
+  dropNits: "Drop every unposted nit finding so it stays local.",
   fileInTour: "The flow tour passes through this file; such files come first.",
   findMatchCase: "Match case: capital and small letters count as different.",
   findingChecked:
     "Confirmed: the agent verified it (ran, traced or tested the code). Plausible: suspected, not verified.",
   findingDecision:
-    "Kept findings go to the pull request when you post; dropped ones stay here. Click to switch.",
+    "Keep posts this finding to the pull request; Drop keeps it local.",
   findingNumber:
     "The number the agent knows this finding by: when it writes finding 5 or finding-5, it means #5.",
   findingOutsideDiff:
     "GitHub takes line comments only on changed lines and the 3 lines around them, so this one cannot be posted as a comment. It stays in the review.",
+  flowStepFindings: "Findings on this step's lines; click to inspect or triage.",
+  keepAllFindings: "Mark every dropped unposted finding to keep.",
+  postJump: "Jump straight to the pull request posting panel.",
   revealAll:
     "Shows every line of the file between the two changes (or up to the file's start or end).",
   revealOverNext: "Shows the lines of the file right above the change below.",

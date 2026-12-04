@@ -50,6 +50,16 @@ import {
   type ShownContext,
 } from "./review-context.ts";
 import { DEFAULT_FLOW_BAND_SHARE, DEFAULT_REVIEW_LIST_SHARE, DEFAULT_STACKED_LIST_SHARE } from "./pane-shares.ts";
+import {
+  findingsFilterCounts,
+  findingsForStep,
+  findingsToBulkUpdate,
+  highestSeverity,
+  matchesFindingsFilter,
+  tabCountLabel,
+  verdictTone,
+  type FindingsFilter,
+} from "./review-triage.ts";
 import { ReviewFindBar, useReviewFind } from "./ReviewFind.tsx";
 import { isMac, keyLabels, shortcutKeys } from "./shortcuts.ts";
 import { Splitter, type SplitAxis } from "./Splitter.tsx";
@@ -241,13 +251,55 @@ function FindingNumber({ findingId }: { findingId: string }) {
   ) : null;
 }
 
+function DecisionToggle({
+  decision,
+  disabled = false,
+  compact = false,
+  hint,
+  label,
+  onChange,
+}: {
+  decision: FindingDecision;
+  disabled?: boolean;
+  compact?: boolean;
+  hint: string;
+  label: string;
+  onChange: (decision: FindingDecision) => void;
+}) {
+  return (
+    <div className={`decision-toggle ${decision}${compact ? " compact" : ""}`} role="group" aria-label={label} data-hint={hint}>
+      <button
+        type="button"
+        className={`decision-option keep${decision === "keep" ? " active" : ""}`}
+        aria-pressed={decision === "keep"}
+        disabled={disabled}
+        onClick={() => decision !== "keep" && onChange("keep")}
+      >
+        Keep
+      </button>
+      <button
+        type="button"
+        className={`decision-option drop${decision === "drop" ? " active" : ""}`}
+        aria-pressed={decision === "drop"}
+        disabled={disabled}
+        onClick={() => decision !== "drop" && onChange("drop")}
+      >
+        Drop
+      </button>
+    </div>
+  );
+}
+
 function FindingCard({
   item,
   finding,
   selected,
   showsCode,
+  editing,
+  onEditingChange,
   selection,
   onSelect,
+  onFocusFinding,
   onGoToCode,
   onAsk,
 }: {
@@ -255,13 +307,15 @@ function FindingCard({
   finding: ReviewFinding;
   selected: boolean;
   showsCode: boolean;
+  editing: boolean;
+  onEditingChange: (editing: boolean) => void;
   selection: LineSelection | null;
   onSelect: (selection: LineSelection) => void;
+  onFocusFinding?: () => void;
   onGoToCode?: () => void;
   onAsk: () => void;
 }) {
   const { review } = item;
-  const [editing, setEditing] = useState(false);
   const agentEdited = useAgentEdited(review.agentEdit, finding.id);
   const host = useWalkthroughHost();
   const file = fileOf(review, finding.at.path);
@@ -269,7 +323,7 @@ function FindingCard({
   const posted = Boolean(finding.postedAs);
   const save = (body: string) => {
     update({ body });
-    setEditing(false);
+    onEditingChange(false);
   };
   return (
     <article
@@ -277,6 +331,7 @@ function FindingCard({
         .filter(Boolean)
         .join(" ")}
       data-finding-id={finding.id}
+      onClick={onFocusFinding}
     >
       <header>
         <span className="severity">{severityLabels[finding.severity]}</span>
@@ -286,14 +341,14 @@ function FindingCard({
         <FindingNumber findingId={finding.id} />
         <span className="finding-title">{finding.title}</span>
         {onGoToCode ? (
-          <button type="button" className="link anchor" onClick={onGoToCode}>
+          <button type="button" className="link anchor finding-anchor" onClick={onGoToCode}>
             {anchorLabel(finding.at)}
           </button>
         ) : (
-          <span className="anchor">{anchorLabel(finding.at)}</span>
+          <span className="anchor finding-anchor">{anchorLabel(finding.at)}</span>
         )}
       </header>
-      {editing ? <BodyEditor body={finding.body} onSave={save} onCancel={() => setEditing(false)} /> : <MarkdownText text={finding.body} />}
+      {editing ? <BodyEditor body={finding.body} onSave={save} onCancel={() => onEditingChange(false)} /> : <MarkdownText text={finding.body} />}
       {finding.evidence && (
         <details className="evidence">
           <summary>How it was checked</summary>
@@ -311,27 +366,26 @@ function FindingCard({
         />
       )}
       <footer>
+        <DecisionToggle
+          decision={finding.decision}
+          disabled={posted}
+          hint={hints.findingDecision}
+          label={`Keep or drop ${finding.title}`}
+          onChange={(decision) => update({ decision })}
+        />
         <FindingStatus review={review} finding={finding} file={file} />
         <span className="spacer" />
-        <button
-          type="button"
-          className={`decision ${finding.decision}`}
-          aria-pressed={finding.decision === "keep"}
-          data-hint={hints.findingDecision}
-          disabled={posted}
-          onClick={() => update({ decision: finding.decision === "keep" ? "drop" : "keep" })}
-        >
-          {finding.decision === "keep" ? "Kept" : "Dropped"}
-        </button>
-        <button type="button" className="link" disabled={posted || editing} onClick={() => setEditing(true)}>
-          Edit
-        </button>
-        <button type="button" className="link" onClick={onAsk}>
-          Ask
-        </button>
-        <button type="button" className="link" onClick={() => host.openInEditor(finding.at.path, finding.at.line)}>
-          {host.openInLabel}
-        </button>
+        <span className="card-actions">
+          <button type="button" className="card-action" disabled={posted || editing} onClick={() => onEditingChange(true)}>
+            Edit
+          </button>
+          <button type="button" className="card-action" onClick={onAsk}>
+            Ask
+          </button>
+          <button type="button" className="card-action" onClick={() => host.openInEditor(finding.at.path, finding.at.line)}>
+            {host.openInLabel}
+          </button>
+        </span>
       </footer>
     </article>
   );
@@ -410,6 +464,13 @@ function AnswerCard({ item, answer, selected }: { item: ReviewItem; answer: Revi
         {editing ? <BodyEditor body={answer.body} onSave={save} onCancel={() => setEditing(false)} /> : <MarkdownText text={answer.body} />}
       </div>
       <footer>
+        <DecisionToggle
+          decision={answer.decision}
+          disabled={posted}
+          hint={hints.answerDecision}
+          label={`Keep or drop answer for ${conversationPlace(answer)}`}
+          onChange={(decision) => update({ decision })}
+        />
         <AnswerStatus answer={answer} />
         {!answer.resolved && !posted && (
           <label className="resolve-choice" data-hint={answer.canResolve ? hints.answerResolve : hints.answerCannotResolve}>
@@ -417,17 +478,8 @@ function AnswerCard({ item, answer, selected }: { item: ReviewItem; answer: Revi
             Resolve when posted{answer.suggestsResolving && " (the agent suggests it)"}
           </label>
         )}
-        <button
-          type="button"
-          className={`decision ${answer.decision}`}
-          aria-pressed={answer.decision === "keep"}
-          data-hint={hints.answerDecision}
-          disabled={posted}
-          onClick={() => update({ decision: answer.decision === "keep" ? "drop" : "keep" })}
-        >
-          {answer.decision === "keep" ? "Kept" : "Dropped"}
-        </button>
-        <button type="button" className="link" disabled={posted || editing} onClick={() => setEditing(true)}>
+        <span className="spacer" />
+        <button type="button" className="card-action" disabled={posted || editing} onClick={() => setEditing(true)}>
           Edit
         </button>
       </footer>
@@ -444,6 +496,7 @@ function AnswerStatus({ answer }: { answer: ReviewAnswer }) {
 function FindingStatus({ review, finding, file }: { review: Review; finding: ReviewFinding; file: ReviewFile | undefined }) {
   if (finding.postedAs) return <span className="finding-status posted">On the pull request</span>;
   if (finding.postError) return <span className="finding-status failed">GitHub refused it: {finding.postError}</span>;
+  if (finding.decision === "drop") return <span className="finding-status dropped-note">Stays local</span>;
   if (review.pullRequest && !isCommentable(file, finding.at)) {
     return (
       <span className="finding-status outside" data-hint={hints.findingOutsideDiff}>
@@ -528,14 +581,26 @@ function postButtonLabel(postAs: PostAs, findingsAndAnswersToPost: string) {
 /** How the review goes to the pull request: left pending, or submitted with a summary the agent's verdict starts. */
 function PostAsChoice({ item, postAs, body, onChoice, onBody }: { item: ReviewItem; postAs: PostAs; body: string; onChoice: (postAs: PostAs) => void; onBody: (body: string) => void }) {
   const host = useWalkthroughHost();
+  const submitChoices: SubmittedAs[] = ["comment", "approve", "request-changes"];
+  const radioOption = (choice: PostAs) => (
+    <label key={choice} className={`post-as-option choice-${choice}${postAs === choice ? " selected" : ""}`}>
+      <input type="radio" name={`post-as-${item.id}`} checked={postAs === choice} onChange={() => onChoice(choice)} />
+      <span>{postAsLabels[choice]}</span>
+    </label>
+  );
   return (
     <fieldset className="post-as">
       <legend>Post as</legend>
-      {(Object.keys(postAsLabels) as PostAs[]).map((choice) => (
-        <label key={choice}>
-          <input type="radio" name={`post-as-${item.id}`} checked={postAs === choice} onChange={() => onChoice(choice)} /> {postAsLabels[choice]}
-        </label>
-      ))}
+      <div className="post-as-segmented">
+        <div className="post-as-group draft-group">
+          <span className="post-as-group-label">Private</span>
+          {radioOption("draft")}
+        </div>
+        <div className="post-as-group submit-group">
+          <span className="post-as-group-label">Submit publicly</span>
+          <div className="post-as-public-choices">{submitChoices.map(radioOption)}</div>
+        </div>
+      </div>
       {postAs !== "draft" && (
         <label className="post-body">
           Summary
@@ -587,7 +652,7 @@ function PostPanel({ item }: { item: ReviewItem }) {
   const needsBody = postAs !== "draft" && postAsNeedsBody(postAs) && !body.trim();
   const keptGoAs = `Kept findings go to the pull request as comments${answers.length > 0 ? ", and kept answers as replies in their conversations" : ""}`;
   return (
-    <section className="post-panel">
+    <section className="post-panel" tabIndex={-1}>
       <h3>
         Pull request <PullRequestLink pullRequest={review.pullRequest} />
       </h3>
@@ -638,7 +703,7 @@ function PostPanel({ item }: { item: ReviewItem }) {
           {needsBody && <p className="hint">{postAsLabels[postAs]} needs a summary on GitHub.</p>}
           <button
             type="button"
-            className="primary"
+            className={`primary post-submit tone-${postAs}`}
             disabled={review.posting || gitHubCli.problem !== null || needsBody}
             onClick={() => host.post({ as: postAs, body })}
           >
@@ -755,13 +820,14 @@ function Overview({
   onAnswer: (id: string) => void;
 }) {
   const { review } = item;
+  const host = useWalkthroughHost();
   const answers = answersOf(review);
   const verdictEdited = useAgentEdited(review.agentEdit, "verdict");
   const summaryEdited = useAgentEdited(review.agentEdit, "summary");
   return (
     <div className="review-overview">
       <section className="overview-story">
-        <p className={`verdict ${verdictEdited ? "agent-edited" : ""}`}>{review.verdict}</p>
+        <p className={`verdict verdict-${verdictTone(review.verdict)} ${verdictEdited ? "agent-edited" : ""}`}>{review.verdict}</p>
         <p className="review-stats">
           {changeCounts(review)} · {review.base} ({review.baseCommit.slice(0, 8)}) → {review.headCommit.slice(0, 8)}
           {review.pullRequest && (
@@ -786,12 +852,22 @@ function Overview({
             <ul key={severity} className={`overview-finding-group severity-${severity}`}>
               {findings.map((finding) => (
                 <li key={finding.id} className={finding.decision === "drop" ? "dropped" : ""}>
-                  <span className="severity">{severityLabels[severity]}</span>
-                  <FindingNumber findingId={finding.id} />
-                  <button type="button" className="link" onClick={() => onFinding(finding.id)}>
-                    {finding.title}
-                  </button>
-                  <span className="anchor">{anchorLabel(finding.at)}</span>
+                  <span className="overview-finding-info">
+                    <span className="severity">{severityLabels[severity]}</span>
+                    <FindingNumber findingId={finding.id} />
+                    <button type="button" className="link" onClick={() => onFinding(finding.id)}>
+                      {finding.title}
+                    </button>
+                    <span className="anchor">{anchorLabel(finding.at)}</span>
+                  </span>
+                  <DecisionToggle
+                    compact
+                    decision={finding.decision}
+                    disabled={Boolean(finding.postedAs)}
+                    hint={hints.findingDecision}
+                    label={`Keep or drop ${finding.title}`}
+                    onChange={(decision) => host.updateFinding(finding.id, { decision })}
+                  />
                 </li>
               ))}
             </ul>
@@ -852,6 +928,11 @@ function ReviewSplit({
     const rect = split.current!.getBoundingClientRect();
     return axis === "columns" ? { start: rect.left, size: rect.width } : { start: rect.top, size: rect.height };
   };
+  const bandArea = () => {
+    const rect = split.current!.getBoundingClientRect();
+    const navHeight = split.current!.querySelector<HTMLElement>(".flow-step-nav")?.offsetHeight ?? 0;
+    return { start: rect.top, size: Math.max(0, rect.height - navHeight) };
+  };
   const showShares = (listShare: number, bandShare: number, stackedListShare: number) =>
     Object.entries(paneSharesStyle(listShare, bandShare, stackedListShare)).forEach(([name, value]) => split.current?.style.setProperty(name, value));
   return (
@@ -890,7 +971,7 @@ function ReviewSplit({
           resetShare={DEFAULT_FLOW_BAND_SHARE}
           minimumSize={MIN_BAND_HEIGHT}
           secondMinimumSize={MIN_CODE_HEIGHT}
-          area={areaAlong("rows")}
+          area={bandArea}
           onDrag={(bandShare) => showShares(shares.listShare, bandShare, shares.stackedListShare)}
           onChange={shares.setBandShare}
         />
@@ -902,6 +983,7 @@ function ReviewSplit({
 function FlowTour({
   itemId,
   walk,
+  findings,
   shares,
   agentEdit,
   stepIndex,
@@ -909,9 +991,11 @@ function FlowTour({
   selection,
   onSelect,
   onGoToCode,
+  onFinding,
 }: {
   itemId: string;
   walk: Walkthrough;
+  findings: ReviewFinding[];
   shares: WalkthroughPaneShares;
   agentEdit: Review["agentEdit"];
   stepIndex: number;
@@ -919,24 +1003,36 @@ function FlowTour({
   selection: LineSelection | null;
   onSelect: (selection: LineSelection) => void;
   onGoToCode: (anchor: CodeAnchor) => void;
+  onFinding?: (id: string) => void;
 }) {
   const step = walk.flow[stepIndex];
   const tourEdited = useAgentEdited(agentEdit, "flow");
   const host = useWalkthroughHost();
   if (!step) return <p className="review-empty">The agent described no code flow.</p>;
+  const stepFindings = findingsForStep(step, findings);
+  const progressPercent = walk.flow.length > 0 ? ((stepIndex + 1) / walk.flow.length) * 100 : 0;
   return (
     <ReviewSplit className={`flow-tour ${tourEdited ? "agent-edited" : ""}`} shares={shares} resizesBand>
       <nav className="review-list" aria-label="Flow steps">
         <ol>
-          {walk.flow.map((each, index) => (
-            <li key={index}>
-              <button type="button" className={index === stepIndex ? "selected" : ""} onClick={() => onStep(index)}>
-                <span className="step-number">{index + 1}</span>
-                <span className="step-title">{each.title}</span>
-                <span className="anchor">{anchorLabel(each.at)}</span>
-              </button>
-            </li>
-          ))}
+          {walk.flow.map((each, index) => {
+            const matched = findingsForStep(each, findings);
+            const topSeverity = highestSeverity(matched);
+            return (
+              <li key={index}>
+                <button type="button" className={index === stepIndex ? "selected" : ""} onClick={() => onStep(index)}>
+                  <span className="step-number">{index + 1}</span>
+                  <span className="step-title">{each.title}</span>
+                  {matched.length > 0 && topSeverity && (
+                    <span className={`step-finding-badge severity-${topSeverity}`} data-hint={hints.flowStepFindings}>
+                      {matched.length}
+                    </span>
+                  )}
+                  <span className="anchor">{anchorLabel(each.at)}</span>
+                </button>
+              </li>
+            );
+          })}
         </ol>
       </nav>
       <section className="review-main flow-step">
@@ -955,14 +1051,22 @@ function FlowTour({
           </header>
           <div className="flow-step-say">
             <MarkdownText text={step.say} />
-            <div className="flow-step-nav">
-              <button type="button" disabled={stepIndex === 0} onClick={() => onStep(stepIndex - 1)}>
-                ← Previous
-              </button>
-              <button type="button" disabled={stepIndex === walk.flow.length - 1} onClick={() => onStep(stepIndex + 1)}>
-                Next →
-              </button>
-            </div>
+            {stepFindings.length > 0 && onFinding && (
+              <div className="flow-step-findings" aria-label="Findings on this step">
+                {stepFindings.map((matched) => (
+                  <button
+                    key={matched.id}
+                    type="button"
+                    className={`flow-finding-pill severity-${matched.severity}${matched.decision === "drop" ? " dropped" : ""}`}
+                    onClick={() => onFinding(matched.id)}
+                  >
+                    <span className="severity">{severityLabels[matched.severity]}</span>
+                    <FindingNumber findingId={matched.id} />
+                    <span className="flow-finding-title">{matched.title}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
         <CodeBlock
@@ -973,8 +1077,85 @@ function FlowTour({
           selection={selection}
           onSelect={onSelect}
         />
+        <div className="flow-step-nav">
+          <button type="button" disabled={stepIndex === 0} onClick={() => onStep(stepIndex - 1)}>
+            ← Previous
+          </button>
+          <div className="flow-progress" aria-hidden="true">
+            <span className="flow-progress-fill" style={{ width: `${progressPercent}%` }} />
+          </div>
+          <span className="flow-step-counter">
+            {stepIndex + 1} / {walk.flow.length}
+          </span>
+          <button type="button" disabled={stepIndex === walk.flow.length - 1} onClick={() => onStep(stepIndex + 1)}>
+            Next →
+          </button>
+        </div>
       </section>
     </ReviewSplit>
+  );
+}
+
+function FindingsToolbar({
+  findings,
+  filter,
+  onFilter,
+  onKeepAll,
+  onDropNits,
+}: {
+  findings: ReviewFinding[];
+  filter: FindingsFilter;
+  onFilter: (filter: FindingsFilter) => void;
+  onKeepAll: () => void;
+  onDropNits: () => void;
+}) {
+  const counts = findingsFilterCounts(findings);
+  const keepAllCount = findingsToBulkUpdate(findings, "keep-all").length;
+  const dropNitsCount = findingsToBulkUpdate(findings, "drop-nits").length;
+  const chips: { id: FindingsFilter; label: string; count: number; extraClass?: string }[] = [
+    { id: "all", label: "All", count: counts.all },
+    { id: "kept", label: "Kept", count: counts.kept },
+    ...(counts.dropped > 0 || filter === "dropped" ? [{ id: "dropped" as const, label: "Dropped", count: counts.dropped }] : []),
+    ...findingSeverities
+      .filter((severity) => counts.bySeverity[severity] > 0 || filter === severity)
+      .map((severity) => ({
+        id: severity as FindingsFilter,
+        label: severityLabels[severity],
+        count: counts.bySeverity[severity],
+        extraClass: `severity-${severity}`,
+      })),
+  ];
+  return (
+    <div className="findings-toolbar" role="toolbar" aria-label="Filter and triage findings">
+      <div className="findings-filters">
+        {chips.map((chip) => (
+          <button
+            key={chip.id}
+            type="button"
+            className={`filter-chip ${chip.extraClass ?? ""}${filter === chip.id ? " active" : ""}`}
+            aria-pressed={filter === chip.id}
+            onClick={() => onFilter(chip.id)}
+          >
+            <span>{chip.label}</span>
+            <span className="filter-chip-count">{chip.count}</span>
+          </button>
+        ))}
+      </div>
+      {(dropNitsCount > 0 || keepAllCount > 0) && (
+        <div className="findings-bulk">
+          {dropNitsCount > 0 && (
+            <button type="button" className="card-action" data-hint={hints.dropNits} onClick={onDropNits}>
+              Drop nits ({dropNitsCount})
+            </button>
+          )}
+          {keepAllCount > 0 && (
+            <button type="button" className="card-action" data-hint={hints.keepAllFindings} onClick={onKeepAll}>
+              Keep all ({keepAllCount})
+            </button>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -1368,13 +1549,23 @@ function Walkthrough({ item }: { item: WalkthroughItem }) {
   const [selection, setSelection] = useState<LineSelection | null>(null);
   const [asking, setAsking] = useState<AskingAbout | null>(null);
   const [sentNote, setSentNote] = useState<string | null>(null);
+  const [findingsFilter, setFindingsFilter] = useState<FindingsFilter>("all");
+  const [editingFindingId, setEditingFindingId] = useState<string | null>(null);
   const [shownAgentEdits] = useState(() => ({ openedWith: review?.agentEdit?.at, flashed: new Map<string, number>() }));
   const fullscreen = host.fullscreen;
   const file = files.find((each) => each.path === path) ?? files[0];
   const finding = findings.find(({ id }) => id === findingId);
+  const keptFindingsCount = findings.filter((each) => each.decision === "keep").length;
+  const keptAnswersCount = answers.filter((each) => each.decision === "keep").length;
+  const visibleFindings = useMemo(
+    () => findings.filter((each) => matchesFindingsFilter(each, findingsFilter)),
+    [findings, findingsFilter],
+  );
 
   useEffect(() => {
     evictStaleReviewCaches(item.id);
+    setFindingsFilter("all");
+    setEditingFindingId(null);
   }, [item.id]);
 
   useEffect(() => {
@@ -1432,13 +1623,42 @@ function Walkthrough({ item }: { item: WalkthroughItem }) {
     setFindingId(id);
     const target = findings.find((each) => each.id === id);
     if (where === "files" && target && fileOf(walk, target.at.path)) goToCode(target.at);
-    else setTab("findings");
+    else {
+      if (target && !matchesFindingsFilter(target, findingsFilter)) setFindingsFilter("all");
+      setTab("findings");
+    }
   };
   const stepFinding = (step: 1 | -1) => {
     if (findings.length === 0) return;
-    const index = findings.findIndex(({ id }) => id === findingId);
-    const next = findings[(index + step + findings.length) % findings.length]!;
+    const pool = tab === "findings" && visibleFindings.length > 0 ? visibleFindings : findings;
+    const index = pool.findIndex(({ id }) => id === findingId);
+    const next = pool[(index + step + pool.length) % pool.length]!;
     showFinding(next.id, tab === "files" ? "files" : "findings");
+  };
+  const bulkTriage = (action: "keep-all" | "drop-nits") => {
+    for (const change of findingsToBulkUpdate(findings, action)) {
+      host.updateFinding(change.id, { decision: change.decision });
+    }
+  };
+  const jumpToPost = () => {
+    if (tab !== "overview" && tab !== "findings" && tab !== "conversations") {
+      setTab(findings.length > 0 || answers.length === 0 ? "findings" : "conversations");
+    }
+    requestAnimationFrame(() => {
+      const panel = root.current?.querySelector<HTMLElement>(".post-panel");
+      panel?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      panel?.focus({ preventScroll: true });
+    });
+  };
+  const toggleSelectedFindingDecision = () => {
+    if (!reviewItem || !finding || finding.postedAs) return;
+    if (tab !== "findings" && tab !== "files") return;
+    host.updateFinding(finding.id, { decision: finding.decision === "keep" ? "drop" : "keep" });
+  };
+  const editSelectedFinding = () => {
+    if (!reviewItem || !finding || finding.postedAs) return;
+    if (tab !== "findings" && tab !== "files") return;
+    setEditingFindingId(finding.id);
   };
   const stepHunk = (step: 1 | -1) => {
     const fileIndex = files.findIndex((each) => each.path === file?.path);
@@ -1526,6 +1746,8 @@ function Walkthrough({ item }: { item: WalkthroughItem }) {
     },
     o: openCurrentPlace,
     a: askAboutCurrentPlace,
+    x: toggleSelectedFindingDecision,
+    e: editSelectedFinding,
     ...Object.fromEntries(shownTabs.map(({ id, key }) => [key, () => reopenTab(id)])),
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -1546,6 +1768,16 @@ function Walkthrough({ item }: { item: WalkthroughItem }) {
     setSentNote(null);
   };
 
+  const readyToPostCount = review
+    ? review.findings.filter((each) => each.decision === "keep" && !each.postedAs && isCommentable(fileOf(review, each.at.path), each.at)).length +
+      answers.filter((each) => each.decision === "keep" && !each.postedAs).length
+    : 0;
+  const postJumpLabel = review?.submittedAs && readyToPostCount === 0
+    ? "Submitted ✓"
+    : readyToPostCount > 0
+      ? `Review & post (${readyToPostCount})`
+      : "Review & post";
+
   return (
     <ShownAgentEdits.Provider value={shownAgentEdits}>
       <div className="review" ref={root} tabIndex={-1} onKeyDown={onKeyDown}>
@@ -1556,8 +1788,8 @@ function Walkthrough({ item }: { item: WalkthroughItem }) {
                 {label}
                 {id === "flow" && <span className="tab-count">{walk.flow.length}</span>}
                 {id === "files" && <span className="tab-count">{walk.files.length}</span>}
-                {id === "findings" && <span className="tab-count">{findings.filter((each) => each.decision === "keep").length}</span>}
-                {id === "conversations" && <span className="tab-count">{answers.filter((each) => each.decision === "keep").length}</span>}
+                {id === "findings" && <span className="tab-count">{tabCountLabel(keptFindingsCount, findings.length)}</span>}
+                {id === "conversations" && <span className="tab-count">{tabCountLabel(keptAnswersCount, answers.length)}</span>}
               </button>
             ))}
           </div>
@@ -1572,6 +1804,16 @@ function Walkthrough({ item }: { item: WalkthroughItem }) {
                 {host.openInLabel} (o)
               </button>
             </span>
+          )}
+          {review?.pullRequest && (
+            <button
+              type="button"
+              className={`post-jump${readyToPostCount > 0 ? " has-items" : ""}${review.submittedAs && readyToPostCount === 0 ? " submitted" : ""}`}
+              data-hint={hints.postJump}
+              onClick={jumpToPost}
+            >
+              {postJumpLabel}
+            </button>
           )}
           {tabShown.files && (
             <button type="button" className="review-find-trigger" data-hint={hints.reviewFind} data-shortcut={shortcutKeys().find} onClick={openFind}>
@@ -1607,6 +1849,7 @@ function Walkthrough({ item }: { item: WalkthroughItem }) {
             <FlowTour
               itemId={item.id}
               walk={walk}
+              findings={findings}
               shares={paneShares}
               agentEdit={review?.agentEdit}
               stepIndex={stepIndex}
@@ -1614,6 +1857,7 @@ function Walkthrough({ item }: { item: WalkthroughItem }) {
               selection={selection}
               onSelect={select}
               onGoToCode={goToCode}
+              onFinding={reviewItem ? (id) => showFinding(id, "findings") : undefined}
             />
           )}
           {tab === "files" && (
@@ -1641,8 +1885,11 @@ function Walkthrough({ item }: { item: WalkthroughItem }) {
                         finding={target}
                         selected={target.id === findingId}
                         showsCode={false}
+                        editing={editingFindingId === target.id}
+                        onEditingChange={(on) => setEditingFindingId(on ? target.id : null)}
                         selection={selection}
                         onSelect={select}
+                        onFocusFinding={() => setFindingId(target.id)}
                         onAsk={() => setAsking(placeOfFinding(target))}
                       />
                     )
@@ -1660,20 +1907,44 @@ function Walkthrough({ item }: { item: WalkthroughItem }) {
           )}
           {tab === "findings" && reviewItem && (
             <div className="findings-view">
-              {findings.length === 0 && <p className="review-empty">The agent found nothing to comment on.</p>}
-              {findings.map((each) => (
-                <FindingCard
-                  key={each.id}
-                  item={reviewItem}
-                  finding={each}
-                  selected={each.id === findingId}
-                  showsCode
-                  selection={selection}
-                  onSelect={select}
-                  onGoToCode={() => goToCode(each.at)}
-                  onAsk={() => setAsking(placeOfFinding(each))}
-                />
-              ))}
+              {findings.length === 0 ? (
+                <p className="review-empty">The agent found nothing to comment on.</p>
+              ) : (
+                <>
+                  <FindingsToolbar
+                    findings={findings}
+                    filter={findingsFilter}
+                    onFilter={setFindingsFilter}
+                    onKeepAll={() => bulkTriage("keep-all")}
+                    onDropNits={() => bulkTriage("drop-nits")}
+                  />
+                  {visibleFindings.length === 0 ? (
+                    <div className="findings-filter-empty">
+                      <p>No findings match this filter.</p>
+                      <button type="button" className="card-action" onClick={() => setFindingsFilter("all")}>
+                        Show all findings
+                      </button>
+                    </div>
+                  ) : (
+                    visibleFindings.map((each) => (
+                      <FindingCard
+                        key={each.id}
+                        item={reviewItem}
+                        finding={each}
+                        selected={each.id === findingId}
+                        showsCode
+                        editing={editingFindingId === each.id}
+                        onEditingChange={(on) => setEditingFindingId(on ? each.id : null)}
+                        selection={selection}
+                        onSelect={select}
+                        onFocusFinding={() => setFindingId(each.id)}
+                        onGoToCode={() => goToCode(each.at)}
+                        onAsk={() => setAsking(placeOfFinding(each))}
+                      />
+                    ))
+                  )}
+                </>
+              )}
               <PostPanel key={reviewItem.id} item={reviewItem} />
             </div>
           )}
@@ -1708,23 +1979,44 @@ function Walkthrough({ item }: { item: WalkthroughItem }) {
           </div>
         )}
         <footer className="review-keys" aria-hidden="true">
-          <kbd>1</kbd>–<kbd>{shownTabs.length}</kbd> tabs · <kbd>←</kbd>/<kbd>→</kbd> tour ·{" "}
-          {showsChanges && (
+          <kbd>1</kbd>–<kbd>{shownTabs.length}</kbd> tabs
+          {tab === "overview" && (
             <>
-              <kbd>j</kbd>/<kbd>k</kbd> changes ·{" "}
+              {" · "}
+              {reviewItem ? "click any step or finding to jump" : "click any step to start the tour"}
             </>
           )}
-          {reviewItem && (
+          {tab === "flow" && (
             <>
-              <kbd>n</kbd>/<kbd>p</kbd> findings ·{" "}
+              {" · "}
+              <kbd>←</kbd>/<kbd>→</kbd> steps · click line numbers (⇧ to extend), then <kbd>a</kbd> ask or <kbd>o</kbd> open
             </>
           )}
-          {showsChanges && (
+          {tab === "files" && (
             <>
-              <kbd>f</kbd> files · <kbd>{shortcutKeys().find}</kbd> find ·{" "}
+              {" · "}
+              <kbd>j</kbd>/<kbd>k</kbd> changes · <kbd>f</kbd> filter files · <kbd>{shortcutKeys().find}</kbd> find
+              {reviewItem && (
+                <>
+                  {" · "}
+                  <kbd>n</kbd>/<kbd>p</kbd> findings · <kbd>x</kbd> keep/drop · <kbd>e</kbd> edit
+                </>
+              )}
+              {" · "}
+              <kbd>a</kbd> ask · <kbd>o</kbd> open
             </>
           )}
-          click line numbers (⇧ to extend), then <kbd>a</kbd> ask or <kbd>o</kbd> open in the editor
+          {tab === "findings" && reviewItem && (
+            <>
+              {" · "}
+              <kbd>j</kbd>/<kbd>k</kbd> or <kbd>n</kbd>/<kbd>p</kbd> findings · <kbd>x</kbd> keep/drop · <kbd>e</kbd> edit · <kbd>a</kbd> ask · <kbd>o</kbd> open
+            </>
+          )}
+          {tab === "conversations" && reviewItem && (
+            <>
+              {" · "}choose Keep or Drop for each reply, then post to the pull request
+            </>
+          )}
         </footer>
       </div>
     </ShownAgentEdits.Provider>
