@@ -1485,6 +1485,13 @@ function AskAboutLines({
   );
 }
 
+/**
+ * A view takes focus only while the click that opened it is fresh: after that, as on a slow machine, it doesn't get it
+ * in Mirador either, and Chromium refuses it in a sandboxed frame, as the website's playground gives the view, with an
+ * error in the console.
+ */
+const frameMayTakeFocus = () => navigator.userActivation?.isActive ?? true;
+
 const isTextField = (target: EventTarget) => target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement;
 
 function useScrollIntoView(
@@ -1570,7 +1577,7 @@ function Walkthrough({ item }: { item: WalkthroughItem }) {
 
   useEffect(() => {
     const typingElsewhere = isTextField(document.activeElement ?? document.body) && !document.activeElement?.closest("[inert]");
-    if (!typingElsewhere) root.current?.focus({ preventScroll: true });
+    if (!typingElsewhere && frameMayTakeFocus()) root.current?.focus({ preventScroll: true });
   }, []);
   useEffect(() => {
     host.leavePlace({ tab, stepIndex: chosenStep, path, hunkIndex, findingId, answerId, scrolled });
