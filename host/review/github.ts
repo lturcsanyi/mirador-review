@@ -1,6 +1,6 @@
 import { delimiter } from "node:path";
 import { currentPath } from "../current-path.ts";
-import { answersOf, isCommentable, pendingReviewOfOtherCommitNote, pullRequestMovedOnNote, type ConversationComment, type GitHubCliProblem, type PostAs, type PullRequestRef, type Review, type ReviewAnswer, type ReviewFinding, type SubmittedAs } from "../../shared/review.ts";
+import { answersOf, isCommentable, pendingReviewOfOtherCommitNote, pullRequestMovedOnNote, type ConversationComment, type GitHubCliProblem, type PostAs, type PostProgress, type PullRequestRef, type Review, type ReviewAnswer, type ReviewFinding, type SubmittedAs } from "../../shared/review.ts";
 
 const PULL_REQUEST_URL = /^https:\/\/([^/\s]+)\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)(?:[/?#]\S*)?$/;
 
@@ -110,6 +110,15 @@ export interface PostOutcome {
   errors: Map<string, string>;
 }
 
+/** Incremental state saved alongside a progress update as each GitHub call finishes. */
+export interface PostStepUpdate {
+  reviewUrl?: string;
+  finding?: { id: string; threadId?: string; error?: string };
+  answer?: { id: string; url?: string; resolved?: boolean; error?: string };
+}
+
+export type OnPostProgress = (progress: PostProgress, update?: PostStepUpdate) => void;
+
 function graphQlOn(host: string, gh: GitHubCli) {
   return async (query: string, variables: object) => {
     const response = (await gh(["api", "--hostname", host, "graphql"], { query, variables })) as GraphQlResponse;
@@ -187,19 +196,49 @@ export class PendingReviewOfOtherCommit extends Error {
 
 const SUBMIT_EVENTS: Record<SubmittedAs, string> = { comment: "COMMENT", approve: "APPROVE", "request-changes": "REQUEST_CHANGES" };
 
+const answerPlace = ({ path, line }: ReviewAnswer) => (line === null ? path : `${path}:${line}`);
+
 /**
  * Adds the findings, and the answers as replies, to the user's pending review on the pull request, starting one if they
  * have none, and leaves it pending for the user to submit on GitHub, or submits it as they chose. Conversations the user
  * chose to resolve are resolved right away, which everyone sees. Each comment goes on its own, so one GitHub refuses
  * does not stop the others; but then the review stays pending, since a submitted review can't take that comment later.
  */
-export async function postReview(review: Review, gh: GitHubCli, postAs: PostAs = "draft", body = ""): Promise<PostOutcome> {
+export async function postReview(
+  review: Review,
+  gh: GitHubCli,
+  postAs: PostAs = "draft",
+  body = "",
+  onProgress?: OnPostProgress,
+): Promise<PostOutcome> {
   const pr = review.pullRequest;
   if (!pr) throw new Error("This review is not of a pull request.");
   const rest = (path: string) => gh(["api", "--hostname", pr.host, `repos/${pr.owner}/${pr.repo}/pulls/${pr.number}${path}`]);
   const graphQl = graphQlOn(pr.host, gh);
   const graphql = (query: string, input: object) => graphQl(query, { input });
 
+  const findings = findingsToPost(review);
+  const answers = answersToPost(review);
+  const total = findings.length + answers.length;
+  let done = 0;
+  let failed = 0;
+  let pendingUpdate: PostStepUpdate | undefined;
+
+  const report = (stage: PostProgress["stage"], current?: { id: string; label: string }) => {
+    const progress: PostProgress = {
+      stage,
+      postAs,
+      done,
+      total,
+      failed,
+      ...(current && { currentId: current.id, currentLabel: current.label }),
+    };
+    const update = pendingUpdate;
+    pendingUpdate = undefined;
+    onProgress?.(progress, update);
+  };
+
+  report("checking");
   const pullRequest = (await rest("")) as PullRequestResponse;
   if (pullRequest.head.sha !== review.headCommit) throw new PullRequestMovedOn(review, pullRequest.head.sha);
   const pending = (await graphQl(PENDING_REVIEW, { owner: pr.owner, repo: pr.repo, number: pr.number })) as unknown as PendingReviewResponse;
@@ -207,47 +246,84 @@ export async function postReview(review: Review, gh: GitHubCli, postAs: PostAs =
   if (usersPendingReview?.commit && usersPendingReview.commit.oid !== review.headCommit) {
     throw new PendingReviewOfOtherCommit(review, { url: usersPendingReview.url, commit: usersPendingReview.commit.oid });
   }
-  const pendingReview =
-    usersPendingReview ??
-    ((await graphql(ADD_REVIEW, { pullRequestId: pullRequest.node_id, commitOID: review.headCommit })) as { addPullRequestReview: { pullRequestReview: { id: string; url: string } } })
-        .addPullRequestReview.pullRequestReview;
+  let pendingReview: { id: string; url: string };
+  if (usersPendingReview) {
+    pendingReview = usersPendingReview;
+  } else {
+    report("starting");
+    pendingReview = ((await graphql(ADD_REVIEW, { pullRequestId: pullRequest.node_id, commitOID: review.headCommit })) as {
+      addPullRequestReview: { pullRequestReview: { id: string; url: string } };
+    }).addPullRequestReview.pullRequestReview;
+  }
 
+  pendingUpdate = { reviewUrl: pendingReview.url };
   const outcome: PostOutcome = { reviewUrl: pendingReview.url, threadIds: new Map(), answerUrls: new Map(), resolvedAnswerIds: new Set(), errors: new Map() };
-  for (const finding of findingsToPost(review)) {
+  for (const finding of findings) {
+    report("comment", { id: finding.id, label: finding.title });
     try {
       const data = (await graphql(ADD_THREAD, threadInput(pendingReview.id, finding))) as { addPullRequestReviewThread: { thread: { id: string } } };
-      outcome.threadIds.set(finding.id, data.addPullRequestReviewThread.thread.id);
+      const threadId = data.addPullRequestReviewThread.thread.id;
+      outcome.threadIds.set(finding.id, threadId);
+      done += 1;
+      pendingUpdate = { finding: { id: finding.id, threadId } };
     } catch (error) {
-      outcome.errors.set(finding.id, errorText(error));
+      const message = errorText(error);
+      outcome.errors.set(finding.id, message);
+      done += 1;
+      failed += 1;
+      pendingUpdate = { finding: { id: finding.id, error: message } };
     }
   }
-  for (const answer of answersToPost(review)) {
+  for (const answer of answers) {
+    const label = answerPlace(answer);
+    report("reply", { id: answer.id, label });
+    let url: string;
     try {
       const reply = { pullRequestReviewId: pendingReview.id, pullRequestReviewThreadId: answer.threadId, body: answer.body };
       const data = (await graphql(ADD_REPLY, reply)) as { addPullRequestReviewThreadReply: { comment: { url: string } } };
-      outcome.answerUrls.set(answer.id, data.addPullRequestReviewThreadReply.comment.url);
+      url = data.addPullRequestReviewThreadReply.comment.url;
+      outcome.answerUrls.set(answer.id, url);
     } catch (error) {
-      outcome.errors.set(answer.id, errorText(error));
+      const message = errorText(error);
+      outcome.errors.set(answer.id, message);
+      done += 1;
+      failed += 1;
+      pendingUpdate = { answer: { id: answer.id, error: message } };
       continue;
     }
-    if (!answer.resolve || answer.resolved) continue;
+    if (!answer.resolve || answer.resolved) {
+      done += 1;
+      pendingUpdate = { answer: { id: answer.id, url } };
+      continue;
+    }
+    pendingUpdate = { answer: { id: answer.id, url } };
+    report("resolving", { id: answer.id, label });
     try {
       await graphql(RESOLVE_THREAD, { threadId: answer.threadId });
       outcome.resolvedAnswerIds.add(answer.id);
+      done += 1;
+      pendingUpdate = { answer: { id: answer.id, url, resolved: true } };
     } catch (error) {
-      outcome.errors.set(answer.id, `The answer is on your pending review, but the conversation was not resolved: ${errorText(error)}`);
+      const message = `The answer is on your pending review, but the conversation was not resolved: ${errorText(error)}`;
+      outcome.errors.set(answer.id, message);
+      done += 1;
+      failed += 1;
+      pendingUpdate = { answer: { id: answer.id, url, error: message } };
     }
   }
-  if (postAs !== "draft") await submit(pendingReview.id, postAs, body, outcome, graphql);
+  if (postAs !== "draft") {
+    const notPosted = [...outcome.errors.keys()].filter((id) => !outcome.answerUrls.has(id));
+    if (notPosted.length > 0) {
+      outcome.submitFailure = "Some comments didn't go, so the review stays pending: fix or drop them and post again, or submit it on GitHub.";
+    } else {
+      report("submitting");
+      await submit(pendingReview.id, postAs, body, outcome, graphql);
+    }
+  }
   return outcome;
 }
 
 async function submit(reviewId: string, submitAs: SubmittedAs, body: string, outcome: PostOutcome, graphql: (query: string, input: object) => Promise<Record<string, unknown>>) {
-  const notPosted = [...outcome.errors.keys()].filter((id) => !outcome.answerUrls.has(id));
-  if (notPosted.length > 0) {
-    outcome.submitFailure = "Some comments didn't go, so the review stays pending: fix or drop them and post again, or submit it on GitHub.";
-    return;
-  }
   try {
     const data = (await graphql(SUBMIT_REVIEW, { pullRequestReviewId: reviewId, event: SUBMIT_EVENTS[submitAs], ...(body.trim() && { body: body.trim() }) })) as {
       submitPullRequestReview: { pullRequestReview: { url: string } };

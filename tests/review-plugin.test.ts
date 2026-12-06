@@ -181,11 +181,17 @@ describe("the review plugin: reviews", () => {
     expect(store.findCanvasItem("r1")).not.toHaveProperty("agentEditedAt");
   });
 
-  test("a review a stopped host left posting is listed as not posting, and counts as changed", async () => {
+  test("a review a stopped host left posting is listed as not posting, with no stale progress, and counts as changed", async () => {
     const { store, plugins } = await setUp();
-    const item = savedReview(store, { findings: [], posting: true });
+    const item = savedReview(store, {
+      findings: [],
+      posting: true,
+      postProgress: { stage: "comment", postAs: "draft", done: 1, total: 2, failed: 0, currentId: "finding-2", currentLabel: "Second" },
+    });
     setSystemTime(new Date(5_000));
-    expect(plugins.listed(item)).toMatchObject({ data: { posting: false }, updatedAt: 5_000 });
+    const listed = plugins.listed(item);
+    expect(listed).toMatchObject({ data: { posting: false }, updatedAt: 5_000 });
+    expect((listed.data as Review).postProgress).toBeUndefined();
     setSystemTime();
   });
 
@@ -440,18 +446,123 @@ describe("the review plugin: reviews", () => {
       await expect(act({ kind: "choose-post", as: "merge" })).rejects.toThrow('"merge" is not a way to post a review.');
     });
 
-    test("a post that fails as a whole says why on the review, until the user posts again", async () => {
+    test("a post that fails as a whole says why on the review, clears progress, until the user posts again", async () => {
       const { pullRequest, headCommit, review, post } = await reviewOfPullRequest();
       pullRequest.head = headCommit;
       pullRequest.unreachable = true;
       await post();
       expect(review().postFailure).toBe("error connecting to api.github.com");
+      expect(review().postProgress).toBeUndefined();
       expect(review().findings[0]?.postedAs).toBeUndefined();
 
       pullRequest.unreachable = false;
       await post();
       expect(review().postFailure).toBeUndefined();
+      expect(review().postProgress).toBeUndefined();
       expect(review().findings[0]?.postedAs).toEqual({ threadId: "thread-1" });
+    });
+
+    test("posting updates postProgress and marks each finding posted as soon as its comment lands", async () => {
+      const gates = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>();
+      const entered = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>();
+      const gateFor = (name: string) => {
+        if (!gates.has(name)) gates.set(name, Promise.withResolvers<void>());
+        if (!entered.has(name)) entered.set(name, Promise.withResolvers<void>());
+        return { gate: gates.get(name)!, entered: entered.get(name)! };
+      };
+      let threadCount = 0;
+      let head = "";
+      const gh: GitHubCli = async (args, body: any) => {
+        if (args[3] === "repos/team/shop/pulls/7") {
+          const step = gateFor("pulls");
+          step.entered.resolve();
+          await step.gate.promise;
+          return { node_id: "PR_7", head: { sha: head } };
+        }
+        if (body.query.includes("states: PENDING")) return { data: { repository: { pullRequest: { reviews: { nodes: [] } } } } };
+        if (body.query.includes("addPullRequestReview(")) {
+          const step = gateFor("start");
+          step.entered.resolve();
+          await step.gate.promise;
+          return { data: { addPullRequestReview: { pullRequestReview: { id: "PRR_2", url: "https://github.com/review/2" } } } };
+        }
+        if (body.query.includes("addPullRequestReviewThread(")) {
+          threadCount += 1;
+          const step = gateFor(`thread-${threadCount}`);
+          step.entered.resolve();
+          await step.gate.promise;
+          return { data: { addPullRequestReviewThread: { thread: { id: `thread-${threadCount}` } } } };
+        }
+        const step = gateFor("submit");
+        step.entered.resolve();
+        await step.gate.promise;
+        return { data: { submitPullRequestReview: { pullRequestReview: { url: "https://github.com/review/2#submitted" } } } };
+      };
+
+      const setup = await setUp(undefined, gh);
+      const { directory } = gitRepository();
+      await setup.callTool(
+        "review",
+        reviewRequest(directory, {
+          pullRequest: "https://github.com/team/shop/pull/7",
+          findings: [
+            { severity: "issue", checked: "confirmed", at: "service.ts:2", title: "First note", body: "One." },
+            { severity: "nit", checked: "plausible", at: "service.ts:3", title: "Second note", body: "Two." },
+          ],
+        }),
+      );
+      const item = setup.items()[0]!;
+      const review = () => reviewOf(setup.store.findCanvasItem(item.id))!;
+      head = review().headCommit;
+
+      await setup.plugins.act(item.id, { kind: "post", as: "approve", body: "Ready." });
+      await gateFor("pulls").entered.promise;
+      expect(review().posting).toBe(true);
+      expect(review().postProgress).toEqual({ stage: "checking", postAs: "approve", done: 0, total: 2, failed: 0 });
+
+      gateFor("pulls").gate.resolve();
+      await gateFor("start").entered.promise;
+      expect(review().postProgress).toEqual({ stage: "starting", postAs: "approve", done: 0, total: 2, failed: 0 });
+
+      gateFor("start").gate.resolve();
+      await gateFor("thread-1").entered.promise;
+      expect(review().pendingReviewUrl).toBe("https://github.com/review/2");
+      expect(review().postProgress).toEqual({
+        stage: "comment",
+        postAs: "approve",
+        done: 0,
+        total: 2,
+        failed: 0,
+        currentId: "finding-1",
+        currentLabel: "First note",
+      });
+      expect(review().findings[0]?.postedAs).toBeUndefined();
+
+      gateFor("thread-1").gate.resolve();
+      await gateFor("thread-2").entered.promise;
+      expect(review().postProgress).toEqual({
+        stage: "comment",
+        postAs: "approve",
+        done: 1,
+        total: 2,
+        failed: 0,
+        currentId: "finding-2",
+        currentLabel: "Second note",
+      });
+      expect(review().findings[0]?.postedAs).toEqual({ threadId: "thread-1" });
+      expect(review().findings[1]?.postedAs).toBeUndefined();
+
+      gateFor("thread-2").gate.resolve();
+      await gateFor("submit").entered.promise;
+      expect(review().postProgress).toEqual({ stage: "submitting", postAs: "approve", done: 2, total: 2, failed: 0 });
+      expect(review().findings[1]?.postedAs).toEqual({ threadId: "thread-2" });
+
+      gateFor("submit").gate.resolve();
+      while (review().posting) await Bun.sleep(1);
+      expect(review().posting).toBe(false);
+      expect(review().postProgress).toBeUndefined();
+      expect(review().submittedAs).toBe("approve");
+      expect(review().pendingReviewUrl).toBe("https://github.com/review/2#submitted");
     });
   });
 });

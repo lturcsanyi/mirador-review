@@ -3,9 +3,9 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { compareUrl, excerptRows, findingNumber, isCommentable, parseAnchor, type Review, type ReviewFile } from "../shared/review.ts";
+import { compareUrl, excerptRows, findingNumber, isCommentable, parseAnchor, type PostProgress, type Review, type ReviewFile } from "../shared/review.ts";
 import { hideUnreadableDiffs, parseGitDiff } from "../host/review/diff.ts";
-import { parsePullRequestUrl, PendingReviewOfOtherCommit, postReview, PullRequestMovedOn, type GitHubCli } from "../host/review/github.ts";
+import { parsePullRequestUrl, PendingReviewOfOtherCommit, postReview, PullRequestMovedOn, type GitHubCli, type PostStepUpdate } from "../host/review/github.ts";
 import { AnchorReader, git, ReviewProblems, snapshotReview } from "../host/review/snapshot.ts";
 import { gitRepository, reviewRequest as request } from "./review-repository.ts";
 
@@ -487,6 +487,53 @@ describe("posting to the pull request", () => {
       "Your pending review on the pull request was started on 0123456789, not on fedcba9876, the commit this review is of. Submit or discard it on GitHub, then post again.",
     );
     expect(calls.map(({ body }) => body?.query.match(/(addPullRequestReview\w*)\(/)?.[1]).filter(Boolean)).toEqual([]);
+  });
+
+  test("reports each stage and incremental comment result as posting progresses", async () => {
+    const { gh } = fakeGitHub({ head: "abc", reviews: [] });
+    const events: { progress: PostProgress; update?: PostStepUpdate }[] = [];
+    await postReview(reviewOf("abc"), gh, "approve", "Looks good.", (progress, update) => {
+      events.push({ progress, ...(update && { update }) });
+    });
+    expect(events).toEqual([
+      { progress: { stage: "checking", postAs: "approve", done: 0, total: 2, failed: 0 } },
+      { progress: { stage: "starting", postAs: "approve", done: 0, total: 2, failed: 0 } },
+      {
+        progress: { stage: "comment", postAs: "approve", done: 0, total: 2, failed: 0, currentId: "finding-1", currentLabel: "finding-1" },
+        update: { reviewUrl: "https://ghe.example.com/review/new" },
+      },
+      {
+        progress: { stage: "comment", postAs: "approve", done: 1, total: 2, failed: 0, currentId: "finding-3", currentLabel: "finding-3" },
+        update: { finding: { id: "finding-1", threadId: "thread-3" } },
+      },
+      {
+        progress: { stage: "submitting", postAs: "approve", done: 2, total: 2, failed: 0 },
+        update: { finding: { id: "finding-3", threadId: "thread-5" } },
+      },
+    ]);
+  });
+
+  test("skips starting when reusing a pending review and counts refused comments in progress", async () => {
+    const { gh } = fakeGitHub({
+      head: "abc",
+      reviews: [{ state: "PENDING", node_id: "PRR_mine", html_url: "https://ghe.example.com/review/mine", commit_id: "abc" }],
+      refuse: "src/app.ts",
+    });
+    const events: { progress: PostProgress; update?: PostStepUpdate }[] = [];
+    await postReview(reviewOf("abc"), gh, "approve", "", (progress, update) => {
+      events.push({ progress, ...(update && { update }) });
+    });
+    expect(events).toEqual([
+      { progress: { stage: "checking", postAs: "approve", done: 0, total: 2, failed: 0 } },
+      {
+        progress: { stage: "comment", postAs: "approve", done: 0, total: 2, failed: 0, currentId: "finding-1", currentLabel: "finding-1" },
+        update: { reviewUrl: "https://ghe.example.com/review/mine" },
+      },
+      {
+        progress: { stage: "comment", postAs: "approve", done: 1, total: 2, failed: 1, currentId: "finding-3", currentLabel: "finding-3" },
+        update: { finding: { id: "finding-1", error: "Line could not be resolved" } },
+      },
+    ]);
   });
 });
 

@@ -14,6 +14,7 @@ const ghAuthLog = join(host.root, "gh-auth.log");
 const ghLoggedOut = join(host.root, "gh-logged-out");
 const ghUnreachable = join(host.root, "gh-unreachable");
 const ghRefusesSubmit = join(host.root, "gh-refuses-submit");
+const ghGateDir = join(host.root, "gh-gates");
 const ghThreads = join(host.root, "gh-review-threads.json");
 const ideaLog = join(host.root, "idea.log");
 const PULL_REQUEST = "https://ghe.example.com/team/shop/pull/7";
@@ -112,6 +113,7 @@ function writeFakePrograms(head: string, pendingReviewCommit = "") {
     FAKE_GH_PENDING_REVIEW_COMMIT: pendingReviewCommit,
     FAKE_GH_THREADS: ghThreads,
     FAKE_GH_PULL_REQUEST: PULL_REQUEST,
+    FAKE_GH_GATE_DIR: ghGateDir,
   });
   writeBunProgram(fakeProgramsDir, "idea", join(import.meta.dirname, "fake-idea.ts"), { FAKE_IDEA_LOG: ideaLog });
 }
@@ -935,4 +937,78 @@ test("review triage UX: Keep/Drop from Overview, Flow finding badges, Findings f
     await expect(view.locator(".post-as-segmented")).toContainText("Private");
     await expect(view.locator(".post-as-segmented")).toContainText("Submit publicly");
   });
+});
+
+test("posting shows live progress step by step across the Post panel, top bar, and finding cards", async ({ page }) => {
+  rmSync(ghLoggedOut, { force: true });
+  await signIn(page, host);
+  const addProject = page.getByRole("button", { name: "+ Add a project directory" });
+  await expect(addProject.or(workspaceCard(page, host.projectDir))).toBeVisible();
+  if (await addProject.isVisible()) await addWorkspace(page, host.projectDir);
+  const conversationId = await startConversation(page);
+  await callPluginTool(host, conversationId, "review", review({ verdict: "Approve: two small questions." }));
+  await untilWalkthroughPainted(page);
+  const view = walkthroughView(page).locator(".review");
+  const finding = (title: string) => view.locator(".finding", { hasText: title });
+  const postPanel = view.locator(".post-panel");
+  const progress = postPanel.locator(".post-progress");
+  const bar = postPanel.getByRole("progressbar", { name: "Posting progress" });
+  const jump = view.locator(".review-bar .post-jump");
+
+  const steps = ["add-review", "thread-service.ts-2", "thread-items.ts-2", "submit"];
+  const release = (step: string) => rmSync(join(ghGateDir, `hold-${step}`), { force: true });
+  const reached = (step: string) => expect.poll(() => existsSync(join(ghGateDir, `waiting-${step}`))).toBe(true);
+
+  mkdirSync(ghGateDir, { recursive: true });
+  for (const step of steps) writeFileSync(join(ghGateDir, `hold-${step}`), "");
+  try {
+    await view.getByRole("tab", { name: /Findings/ }).click();
+    await postPanel.getByRole("button", { name: "Post 2 findings and approve" }).click();
+
+    await reached("add-review");
+    await expect(progress).toContainText("Starting pending review…");
+    await expect(progress.locator(".post-progress-counter")).toHaveText("0 / 2");
+    await expect(bar).toHaveClass(/indeterminate/);
+    await expect(bar).not.toHaveAttribute("aria-valuenow", /.*/);
+    await expect(jump).toHaveText("Posting 0/2…");
+    await expect(jump).toHaveClass(/posting/);
+    await expect(postPanel.getByRole("radio", { name: "Approve" })).toBeDisabled();
+    await expect(postPanel.locator(".posted-note")).toHaveCount(0);
+
+    release("add-review");
+    await reached("thread-service.ts-2");
+    await expect(progress).toContainText("Posting comment 1 of 2: Anonymous fallback");
+    await expect(progress.locator(".post-progress-counter")).toHaveText("0 / 2");
+    await expect(finding("Anonymous fallback").locator(".finding-status.posting")).toHaveText("Posting…");
+    await expect(finding("Anonymous fallback").getByRole("button", { name: "Edit" })).toBeDisabled();
+
+    release("thread-service.ts-2");
+    await reached("thread-items.ts-2");
+    await expect(progress).toContainText("Posting comment 2 of 2: Empty items");
+    await expect(progress.locator(".post-progress-counter")).toHaveText("1 / 2");
+    await expect(bar).toHaveAttribute("aria-valuenow", "33");
+    await expect(jump).toHaveText("Posting 1/2…");
+    await expect(finding("Anonymous fallback")).toContainText("On the pull request");
+    await expect(finding("Empty items").locator(".finding-status.posting")).toHaveText("Posting…");
+
+    // Progress stays visible in the top bar even when switching away to Files.
+    await view.getByRole("tab", { name: /Files/ }).click();
+    await expect(jump).toHaveText("Posting 1/2…");
+    await view.getByRole("tab", { name: /Findings/ }).click();
+
+    release("thread-items.ts-2");
+    await reached("submit");
+    await expect(progress).toContainText("Submitting review as an approval…");
+    await expect(progress.locator(".post-progress-counter")).toHaveText("2 / 2");
+    await expect(bar).toHaveAttribute("aria-valuenow", "67");
+    await expect(jump).toHaveText("Submitting…");
+    await expect(finding("Empty items")).toContainText("On the pull request");
+
+    release("submit");
+    await expect(progress).toHaveCount(0);
+    await expect(postPanel.locator(".posted-note")).toContainText("2 findings are on your review, submitted as an approval");
+    await expect(jump).toHaveText("Submitted ✓");
+  } finally {
+    rmSync(ghGateDir, { recursive: true, force: true });
+  }
 });

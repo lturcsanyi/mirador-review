@@ -1,11 +1,11 @@
 import * as z from "zod/v4";
 import type { CanvasActionContext, CanvasPluginContext, CanvasTool, PluginItem, PluginItemType } from "./mirador/api.ts";
-import { anchorLabel, answersOf, findingSeverities, isCommentable, postBodyOf, verdictInBrief, verdictReason, type PostAs, type Review, type ReviewAnswer, type ReviewFinding } from "./shared/review.ts";
+import { anchorLabel, answersOf, findingSeverities, isCommentable, postBodyOf, verdictInBrief, verdictReason, type PostAs, type PostProgress, type Review, type ReviewAnswer, type ReviewFinding } from "./shared/review.ts";
 import type { WalkthroughAction } from "./shared/walkthrough-actions.ts";
 import { answersToConversations } from "./host/review/answers.ts";
 import { carryOverAnswerChoices, carryOverChoices, ofSamePullRequest, postChoiceToCarryOver, reviewToCarryOverFrom } from "./host/review/carry-over.ts";
 import { applyReviewEdit, readEditAnchors, REVIEW_NOT_CHANGED, type ReviewEdit } from "./host/review/edit.ts";
-import { gitHubCliProblemOn, PendingReviewOfOtherCommit, postReview, PullRequestMovedOn, type GitHubCli } from "./host/review/github.ts";
+import { answersToPost, findingsToPost, gitHubCliProblemOn, PendingReviewOfOtherCommit, postReview, PullRequestMovedOn, type GitHubCli, type PostStepUpdate } from "./host/review/github.ts";
 import { allOrEveryProblem, ReviewProblems, snapshotReview, type ReviewRequest } from "./host/review/snapshot.ts";
 
 const anchorSchema = (what: string) =>
@@ -282,15 +282,68 @@ async function reviewAgain(context: CanvasActionContext<Review>, { id, data: rev
 export function codeReviews(gh: GitHubCli) {
   const beingPosted = new Set<string>();
 
+  /** Applies one incremental step of a running post to the latest review so concurrent user edits stay intact. */
+  function applyStepUpdate(latest: Review, progress: PostProgress, update?: PostStepUpdate): Partial<Review> {
+    const change: Partial<Review> = { postProgress: progress };
+    if (update?.reviewUrl) {
+      change.pendingReviewUrl = update.reviewUrl;
+      change.pullRequestMovedOn = undefined;
+      change.pendingReviewOfOtherCommit = undefined;
+    }
+    if (update?.finding) {
+      const { id, threadId, error } = update.finding;
+      change.findings = latest.findings.map((finding) =>
+        finding.id === id
+          ? threadId
+            ? { ...finding, postedAs: { threadId }, postError: undefined }
+            : error
+              ? { ...finding, postError: error }
+              : finding
+          : finding,
+      );
+    }
+    if (update?.answer) {
+      const { id, url, resolved, error } = update.answer;
+      change.answers = answersOf(latest).map((answer) =>
+        answer.id === id
+          ? {
+              ...answer,
+              ...(url && { postedAs: { url } }),
+              ...(resolved && { resolved: true }),
+              postError: error,
+            }
+          : answer,
+      );
+    }
+    return change;
+  }
+
   /**
    * Adds the kept findings and answers to the user's pending review on the pull request, and submits it if they chose to;
-   * each records how that went.
+   * each records how that went as it finishes so every open view shows live progress.
    */
   async function post(context: ReviewContext, itemId: string, postAs: PostAs, body: string) {
     beingPosted.add(itemId);
     try {
-      const { data: review } = changeReview(context, itemId, { posting: true, postFailure: undefined, submitFailure: undefined });
-      const outcome = await postReview(review, gh, postAs, body);
+      const before = reviewNamed(context, itemId).data;
+      const initialProgress: PostProgress = {
+        stage: "checking",
+        postAs,
+        done: 0,
+        total: findingsToPost(before).length + answersToPost(before).length,
+        failed: 0,
+      };
+      const { data: review } = changeReview(context, itemId, {
+        posting: true,
+        postProgress: initialProgress,
+        postFailure: undefined,
+        submitFailure: undefined,
+      });
+      const outcome = await postReview(review, gh, postAs, body, (progress, update) => {
+        if (progress.stage === "checking" && !update) return;
+        const latest = reviewNamed(context, itemId).data;
+        changeReview(context, itemId, applyStepUpdate(latest, progress, update));
+      });
       const latest = reviewNamed(context, itemId).data;
       const findings = latest.findings.map((finding) => {
         const threadId = outcome.threadIds.get(finding.id);
@@ -304,6 +357,7 @@ export function codeReviews(gh: GitHubCli) {
         const resolved = answer.resolved || outcome.resolvedAnswerIds.has(answer.id);
         return url ? { ...answer, postedAs: { url }, resolved, postError } : postError ? { ...answer, postError } : answer;
       });
+      beingPosted.delete(itemId);
       changeReview(context, itemId, {
         findings,
         answers,
@@ -312,6 +366,8 @@ export function codeReviews(gh: GitHubCli) {
         submitFailure: outcome.submitFailure,
         pullRequestMovedOn: undefined,
         pendingReviewOfOtherCommit: undefined,
+        posting: false,
+        postProgress: undefined,
       });
     } catch (error) {
       if (error instanceof PullRequestMovedOn) notePullRequestMovedOn(context, itemId, error.headCommit);
@@ -319,7 +375,10 @@ export function codeReviews(gh: GitHubCli) {
       else changeReview(context, itemId, { postFailure: error instanceof Error ? error.message : String(error) });
     } finally {
       beingPosted.delete(itemId);
-      changeReview(context, itemId, { posting: false });
+      const current = reviewNamed(context, itemId).data;
+      if (current.posting || current.postProgress) {
+        changeReview(context, itemId, { posting: false, postProgress: undefined });
+      }
     }
   }
 
@@ -340,7 +399,8 @@ export function codeReviews(gh: GitHubCli) {
     outcome: (review) => (review.verdict ? verdictInBrief(review.verdict) : undefined),
     opensWithRoom: { setting: "open-reviews" },
     /** A host that stopped while posting a review left it marked as posting; a client may still hold it so. */
-    listed: ({ id, data: review }) => (review.posting && !beingPosted.has(id) ? { ...review, posting: false } : review),
+    listed: ({ id, data: review }) =>
+      review.posting && !beingPosted.has(id) ? { ...review, posting: false, postProgress: undefined } : review,
   };
 
   const reviewTool: CanvasTool<Review> = {

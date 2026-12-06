@@ -967,6 +967,26 @@ input.rename {
   color: var(--ok);
 }
 
+.post-jump.posting {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  color: var(--accent);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.post-jump.posting::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: var(--pulse) 1.4s var(--pulse-timing) infinite;
+}
+
 .review-body {
   flex: 1;
   min-height: 0;
@@ -1773,6 +1793,23 @@ input.rename {
   color: var(--ok);
 }
 
+.finding-status.posting {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.finding-status.posting::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: var(--pulse) 1.4s var(--pulse-timing) infinite;
+}
+
 .finding-status.failed {
   color: var(--danger);
 }
@@ -2087,9 +2124,115 @@ input.rename {
   font: inherit;
 }
 
+.post-as:disabled {
+  opacity: 0.72;
+}
+
+.post-as:disabled .post-as-option,
+.post-as:disabled .post-as-option input[type="radio"] {
+  cursor: default;
+}
+
 .post-failure {
   color: var(--danger);
   white-space: pre-wrap;
+}
+
+.post-progress {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel-2);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.post-progress-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: calc(12px * var(--font-scale));
+}
+
+.post-progress-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.post-progress-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.post-spinner {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-top-color: var(--accent);
+  animation: upload-spin 0.75s linear infinite;
+}
+
+.post-progress-counter {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: calc(11.5px * var(--font-scale));
+  font-variant-numeric: tabular-nums;
+}
+
+.post-progress-failed {
+  color: var(--danger);
+  font-weight: 500;
+}
+
+.post-progress-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  overflow: hidden;
+}
+
+.post-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 200ms ease;
+}
+
+.post-progress-bar.indeterminate .post-progress-fill {
+  width: 35%;
+  animation: post-progress-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes post-progress-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+:root[data-pulses="off"] .post-spinner,
+:root[data-pulses="off"] .post-progress-bar.indeterminate .post-progress-fill {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .post-spinner,
+  .post-progress-bar.indeterminate .post-progress-fill {
+    animation: none;
+  }
 }
 
 .ask-about-lines {

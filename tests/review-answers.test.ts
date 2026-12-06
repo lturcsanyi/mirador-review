@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { Review, ReviewAnswer } from "../shared/review.ts";
+import type { PostProgress, Review, ReviewAnswer } from "../shared/review.ts";
 import { answersToConversations } from "../host/review/answers.ts";
 import { carryOverAnswerChoices } from "../host/review/carry-over.ts";
-import { conversationNamed, fetchConversations, parsePullRequestUrl, postReview, type GitHubCli } from "../host/review/github.ts";
+import { conversationNamed, fetchConversations, parsePullRequestUrl, postReview, type GitHubCli, type PostStepUpdate } from "../host/review/github.ts";
 import { allOrEveryProblem, ReviewProblems, type ReviewRequest } from "../host/review/snapshot.ts";
 
 const PULL_REQUEST = "https://ghe.example.com/team/repo/pull/5";
@@ -200,6 +200,37 @@ describe("posting answers", () => {
     expect(mutations.at(-1)).toEqual({ name: "submitPullRequestReview", input: { pullRequestReviewId: "PRR_mine", event: "COMMENT", body: "Answered." } });
     expect(outcome.submittedAs).toBe("comment");
     expect(outcome.submitFailure).toBeUndefined();
+  });
+
+  test("reports reply and resolving stages with incremental answer updates", async () => {
+    const { gh } = fakeGitHub();
+    const events: { progress: PostProgress; update?: PostStepUpdate }[] = [];
+    await postReview(
+      reviewWith([answer("one", { resolve: true }), answer("two", { line: null })]),
+      gh,
+      "comment",
+      "Done.",
+      (progress, update) => events.push({ progress, ...(update && { update }) }),
+    );
+    expect(events).toEqual([
+      { progress: { stage: "checking", postAs: "comment", done: 0, total: 2, failed: 0 } },
+      {
+        progress: { stage: "reply", postAs: "comment", done: 0, total: 2, failed: 0, currentId: "one", currentLabel: "src/app.ts:4" },
+        update: { reviewUrl: "https://ghe.example.com/review/mine" },
+      },
+      {
+        progress: { stage: "resolving", postAs: "comment", done: 0, total: 2, failed: 0, currentId: "one", currentLabel: "src/app.ts:4" },
+        update: { answer: { id: "one", url: `${PULL_REQUEST}#discussion_r-PRRT_one` } },
+      },
+      {
+        progress: { stage: "reply", postAs: "comment", done: 1, total: 2, failed: 0, currentId: "two", currentLabel: "src/app.ts" },
+        update: { answer: { id: "one", url: `${PULL_REQUEST}#discussion_r-PRRT_one`, resolved: true } },
+      },
+      {
+        progress: { stage: "submitting", postAs: "comment", done: 2, total: 2, failed: 0 },
+        update: { answer: { id: "two", url: `${PULL_REQUEST}#discussion_r-PRRT_two` } },
+      },
+    ]);
   });
 
   test("published again, an answer to the same conversation keeps what the user did with it, unless the agent stopped suggesting to resolve it", () => {

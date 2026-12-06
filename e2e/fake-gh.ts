@@ -1,7 +1,19 @@
 /** Stands in for gh in review.spec.ts: it logs how it was called, and answers like GitHub for pull 7 of team/shop. */
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
-const { FAKE_GH_LOG, FAKE_GH_AUTH_LOG, FAKE_GH_LOGGED_OUT, FAKE_GH_UNREACHABLE, FAKE_GH_REFUSES_SUBMIT, FAKE_GH_HEAD, FAKE_GH_PENDING_REVIEW_COMMIT, FAKE_GH_THREADS, FAKE_GH_PULL_REQUEST } = process.env;
+const {
+  FAKE_GH_LOG,
+  FAKE_GH_AUTH_LOG,
+  FAKE_GH_LOGGED_OUT,
+  FAKE_GH_UNREACHABLE,
+  FAKE_GH_REFUSES_SUBMIT,
+  FAKE_GH_HEAD,
+  FAKE_GH_PENDING_REVIEW_COMMIT,
+  FAKE_GH_THREADS,
+  FAKE_GH_PULL_REQUEST,
+  FAKE_GH_GATE_DIR,
+} = process.env;
 const args = process.argv.slice(2);
 const called = args.join(" ");
 
@@ -33,6 +45,37 @@ function graphqlAnswer() {
   if (input.includes("addPullRequestReview(")) return { data: { addPullRequestReview: { pullRequestReview: { id: "PRR_1", url: `${FAKE_GH_PULL_REQUEST}#pullrequestreview-1` } } } };
   return { data: { addPullRequestReviewThread: { thread: { id: "THREAD" } } } };
 }
+
+function stepKey() {
+  if (called.includes("pulls/7")) return "pulls";
+  if (!called.includes("graphql")) return null;
+  if (input.includes("states: PENDING")) return "pending";
+  if (input.includes("addPullRequestReview(")) return "add-review";
+  if (input.includes("submitPullRequestReview(")) return "submit";
+  if (input.includes("addPullRequestReviewThreadReply(")) {
+    const threadId = JSON.parse(input).variables?.input?.pullRequestReviewThreadId;
+    return `reply-${threadId}`;
+  }
+  if (input.includes("resolveReviewThread(")) {
+    const threadId = JSON.parse(input).variables?.input?.threadId;
+    return `resolve-${threadId}`;
+  }
+  if (input.includes("addPullRequestReviewThread(")) {
+    const { path, line } = JSON.parse(input).variables?.input ?? {};
+    return `thread-${String(path).replaceAll("/", "_")}-${line}`;
+  }
+  return null;
+}
+
+async function waitAtGate(step: string | null) {
+  if (!step || !FAKE_GH_GATE_DIR) return;
+  const hold = join(FAKE_GH_GATE_DIR, `hold-${step}`);
+  if (!existsSync(hold)) return;
+  writeFileSync(join(FAKE_GH_GATE_DIR, `waiting-${step}`), "");
+  while (existsSync(hold)) await Bun.sleep(20);
+}
+
+await waitAtGate(stepKey());
 
 if (called.includes("pulls/7")) console.log(JSON.stringify({ node_id: "PR_7", head: { sha: FAKE_GH_HEAD } }));
 else if (called.includes("graphql")) console.log(JSON.stringify(graphqlAnswer()));

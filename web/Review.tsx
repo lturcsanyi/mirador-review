@@ -22,6 +22,7 @@ import {
   type FindingDecision,
   type GitHubCliProblem,
   type PostAs,
+  type PostProgress,
   type PullRequestMovedOn,
   type PullRequestRef,
   type Review,
@@ -50,6 +51,7 @@ import {
   type ShownContext,
 } from "./review-context.ts";
 import { DEFAULT_FLOW_BAND_SHARE, DEFAULT_REVIEW_LIST_SHARE, DEFAULT_STACKED_LIST_SHARE } from "./pane-shares.ts";
+import { describePostProgress } from "./post-progress.ts";
 import {
   findingsFilterCounts,
   findingsForStep,
@@ -321,6 +323,7 @@ function FindingCard({
   const file = fileOf(review, finding.at.path);
   const update = (change: { decision?: FindingDecision; body?: string }) => host.updateFinding(finding.id, change);
   const posted = Boolean(finding.postedAs);
+  const postingThis = review.posting && review.postProgress?.currentId === finding.id;
   const save = (body: string) => {
     update({ body });
     onEditingChange(false);
@@ -368,7 +371,7 @@ function FindingCard({
       <footer>
         <DecisionToggle
           decision={finding.decision}
-          disabled={posted}
+          disabled={posted || postingThis}
           hint={hints.findingDecision}
           label={`Keep or drop ${finding.title}`}
           onChange={(decision) => update({ decision })}
@@ -376,7 +379,7 @@ function FindingCard({
         <FindingStatus review={review} finding={finding} file={file} />
         <span className="spacer" />
         <span className="card-actions">
-          <button type="button" className="card-action" disabled={posted || editing} onClick={() => onEditingChange(true)}>
+          <button type="button" className="card-action" disabled={posted || postingThis || editing} onClick={() => onEditingChange(true)}>
             Edit
           </button>
           <button type="button" className="card-action" onClick={onAsk}>
@@ -427,11 +430,13 @@ function BodyEditor({ body, onSave, onCancel }: { body: string; onSave: (body: s
 }
 
 function AnswerCard({ item, answer, selected }: { item: ReviewItem; answer: ReviewAnswer; selected: boolean }) {
+  const { review } = item;
   const [editing, setEditing] = useState(false);
-  const agentEdited = useAgentEdited(item.review.agentEdit, answer.id);
+  const agentEdited = useAgentEdited(review.agentEdit, answer.id);
   const host = useWalkthroughHost();
   const update = (change: { decision?: FindingDecision; body?: string; resolve?: boolean }) => host.updateAnswer(answer.id, change);
   const posted = Boolean(answer.postedAs);
+  const postingThis = review.posting && review.postProgress?.currentId === answer.id;
   const save = (body: string) => {
     update({ body });
     setEditing(false);
@@ -466,20 +471,20 @@ function AnswerCard({ item, answer, selected }: { item: ReviewItem; answer: Revi
       <footer>
         <DecisionToggle
           decision={answer.decision}
-          disabled={posted}
+          disabled={posted || postingThis}
           hint={hints.answerDecision}
           label={`Keep or drop answer for ${conversationPlace(answer)}`}
           onChange={(decision) => update({ decision })}
         />
-        <AnswerStatus answer={answer} />
+        <AnswerStatus review={review} answer={answer} />
         {!answer.resolved && !posted && (
           <label className="resolve-choice" data-hint={answer.canResolve ? hints.answerResolve : hints.answerCannotResolve}>
-            <input type="checkbox" checked={answer.resolve} disabled={!answer.canResolve} onChange={(event) => update({ resolve: event.target.checked })} />
+            <input type="checkbox" checked={answer.resolve} disabled={!answer.canResolve || postingThis} onChange={(event) => update({ resolve: event.target.checked })} />
             Resolve when posted{answer.suggestsResolving && " (the agent suggests it)"}
           </label>
         )}
         <span className="spacer" />
-        <button type="button" className="card-action" disabled={posted || editing} onClick={() => setEditing(true)}>
+        <button type="button" className="card-action" disabled={posted || postingThis || editing} onClick={() => setEditing(true)}>
           Edit
         </button>
       </footer>
@@ -487,7 +492,14 @@ function AnswerCard({ item, answer, selected }: { item: ReviewItem; answer: Revi
   );
 }
 
-function AnswerStatus({ answer }: { answer: ReviewAnswer }) {
+function AnswerStatus({ review, answer }: { review: Review; answer: ReviewAnswer }) {
+  if (review.posting && review.postProgress?.currentId === answer.id) {
+    return (
+      <span className="finding-status posting">
+        {review.postProgress.stage === "resolving" ? "Resolving conversation…" : "Posting…"}
+      </span>
+    );
+  }
   if (answer.postError) return <span className="finding-status failed">{answer.postedAs ? answer.postError : `GitHub refused it: ${answer.postError}`}</span>;
   if (answer.postedAs) return <span className="finding-status posted">On your pending review{answer.resolved && ", conversation resolved"}</span>;
   return null;
@@ -495,6 +507,7 @@ function AnswerStatus({ answer }: { answer: ReviewAnswer }) {
 
 function FindingStatus({ review, finding, file }: { review: Review; finding: ReviewFinding; file: ReviewFile | undefined }) {
   if (finding.postedAs) return <span className="finding-status posted">On the pull request</span>;
+  if (review.posting && review.postProgress?.currentId === finding.id) return <span className="finding-status posting">Posting…</span>;
   if (finding.postError) return <span className="finding-status failed">GitHub refused it: {finding.postError}</span>;
   if (finding.decision === "drop") return <span className="finding-status dropped-note">Stays local</span>;
   if (review.pullRequest && !isCommentable(file, finding.at)) {
@@ -579,7 +592,21 @@ function postButtonLabel(postAs: PostAs, findingsAndAnswersToPost: string) {
 }
 
 /** How the review goes to the pull request: left pending, or submitted with a summary the agent's verdict starts. */
-function PostAsChoice({ item, postAs, body, onChoice, onBody }: { item: ReviewItem; postAs: PostAs; body: string; onChoice: (postAs: PostAs) => void; onBody: (body: string) => void }) {
+function PostAsChoice({
+  item,
+  postAs,
+  body,
+  disabled = false,
+  onChoice,
+  onBody,
+}: {
+  item: ReviewItem;
+  postAs: PostAs;
+  body: string;
+  disabled?: boolean;
+  onChoice: (postAs: PostAs) => void;
+  onBody: (body: string) => void;
+}) {
   const host = useWalkthroughHost();
   const submitChoices: SubmittedAs[] = ["comment", "approve", "request-changes"];
   const radioOption = (choice: PostAs) => (
@@ -589,7 +616,7 @@ function PostAsChoice({ item, postAs, body, onChoice, onBody }: { item: ReviewIt
     </label>
   );
   return (
-    <fieldset className="post-as">
+    <fieldset className="post-as" disabled={disabled}>
       <legend>Post as</legend>
       <div className="post-as-segmented">
         <div className="post-as-group draft-group">
@@ -626,6 +653,34 @@ function PullRequestLink({ pullRequest }: { pullRequest: PullRequestRef }) {
   );
 }
 
+function PostProgressIndicator({ progress }: { progress: PostProgress | undefined }) {
+  const display = describePostProgress(progress);
+  return (
+    <div className="post-progress" role="status" aria-live="polite">
+      <div className="post-progress-header">
+        <span className="post-progress-status" title={display.status}>
+          <span className="post-spinner" aria-hidden="true" />
+          <span className="post-progress-text">{display.status}</span>
+        </span>
+        {(display.counter || display.failedCount > 0) && (
+          <span className="post-progress-counter">
+            {display.counter}
+            {display.failedCount > 0 && <span className="post-progress-failed"> · {display.failedCount} failed</span>}
+          </span>
+        )}
+      </div>
+      <div
+        className={`post-progress-bar${display.percent === null ? " indeterminate" : ""}`}
+        role="progressbar"
+        aria-label="Posting progress"
+        {...(display.percent !== null && { "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": display.percent })}
+      >
+        <span className="post-progress-fill" style={display.percent === null ? undefined : { width: `${display.percent}%` }} />
+      </div>
+    </div>
+  );
+}
+
 function PostPanel({ item }: { item: ReviewItem }) {
   const { review } = item;
   const gitHubCli = useGitHubCliProblem(item.id, review.pullRequest !== null);
@@ -650,13 +705,14 @@ function PostPanel({ item }: { item: ReviewItem }) {
   const somethingNew = toPost.length + answersToPost.length > 0;
   const canPost = somethingNew || (postAs !== "draft" && !review.submittedAs);
   const needsBody = postAs !== "draft" && postAsNeedsBody(postAs) && !body.trim();
+  const progressDisplay = review.posting ? describePostProgress(review.postProgress) : null;
   const keptGoAs = `Kept findings go to the pull request as comments${answers.length > 0 ? ", and kept answers as replies in their conversations" : ""}`;
   return (
     <section className="post-panel" tabIndex={-1}>
       <h3>
         Pull request <PullRequestLink pullRequest={review.pullRequest} />
       </h3>
-      <PostAsChoice item={item} postAs={postAs} body={body} onChoice={choosePostAs} onBody={setTypedBody} />
+      <PostAsChoice item={item} postAs={postAs} body={body} disabled={review.posting} onChoice={choosePostAs} onBody={setTypedBody} />
       {postAs === "draft" ? (
         <p>
           {keptGoAs} on a pending review, which only you see until you submit it on GitHub. Dropped ones stay here.
@@ -700,15 +756,16 @@ function PostPanel({ item }: { item: ReviewItem }) {
         <PullRequestMovedOnNote item={item} pullRequest={review.pullRequest} movedOn={review.pullRequestMovedOn} />
       ) : canPost || review.posting ? (
         <>
-          {needsBody && <p className="hint">{postAsLabels[postAs]} needs a summary on GitHub.</p>}
+          {needsBody && !review.posting && <p className="hint">{postAsLabels[postAs]} needs a summary on GitHub.</p>}
           <button
             type="button"
             className={`primary post-submit tone-${postAs}`}
             disabled={review.posting || gitHubCli.problem !== null || needsBody}
             onClick={() => host.post({ as: postAs, body })}
           >
-            {review.posting ? "Posting…" : postButtonLabel(postAs, findingsAndAnswers(toPost.length, answersToPost.length))}
+            {progressDisplay ? progressDisplay.buttonLabel : postButtonLabel(postAs, findingsAndAnswers(toPost.length, answersToPost.length))}
           </button>
+          {review.posting && <PostProgressIndicator progress={review.postProgress} />}
         </>
       ) : (
         <p className="hint">Nothing new to post: no kept finding{answers.length > 0 && " or answer"} is waiting for it.</p>
@@ -718,7 +775,7 @@ function PostPanel({ item }: { item: ReviewItem }) {
           The review is still pending, not submitted: {review.submitFailure}
         </p>
       )}
-      {review.pendingReviewUrl && review.submittedAs && (
+      {!review.posting && review.pendingReviewUrl && review.submittedAs && (
         <p className="posted-note">
           {posted + postedAnswers > 0
             ? `${findingsAndAnswers(posted, postedAnswers)} ${posted + postedAnswers === 1 ? "is" : "are"} on your review, submitted as ${submittedAsWords[review.submittedAs]}.`
@@ -728,7 +785,7 @@ function PostPanel({ item }: { item: ReviewItem }) {
           </a>
         </p>
       )}
-      {review.pendingReviewUrl && !review.submittedAs && (
+      {!review.posting && review.pendingReviewUrl && !review.submittedAs && (
         <p className="posted-note">
           {findingsAndAnswers(posted, postedAnswers) || "0 findings"} {posted + postedAnswers === 1 ? "is" : "are"} on your pending review.{" "}
           <a href={review.pendingReviewUrl} target="_blank" rel="noreferrer">
@@ -850,26 +907,30 @@ function Overview({
           if (findings.length === 0) return null;
           return (
             <ul key={severity} className={`overview-finding-group severity-${severity}`}>
-              {findings.map((finding) => (
-                <li key={finding.id} className={finding.decision === "drop" ? "dropped" : ""}>
-                  <span className="overview-finding-info">
-                    <span className="severity">{severityLabels[severity]}</span>
-                    <FindingNumber findingId={finding.id} />
-                    <button type="button" className="link" onClick={() => onFinding(finding.id)}>
-                      {finding.title}
-                    </button>
-                    <span className="anchor">{anchorLabel(finding.at)}</span>
-                  </span>
-                  <DecisionToggle
-                    compact
-                    decision={finding.decision}
-                    disabled={Boolean(finding.postedAs)}
-                    hint={hints.findingDecision}
-                    label={`Keep or drop ${finding.title}`}
-                    onChange={(decision) => host.updateFinding(finding.id, { decision })}
-                  />
-                </li>
-              ))}
+              {findings.map((finding) => {
+                const postingThis = review.posting && review.postProgress?.currentId === finding.id;
+                return (
+                  <li key={finding.id} className={finding.decision === "drop" ? "dropped" : ""}>
+                    <span className="overview-finding-info">
+                      <span className="severity">{severityLabels[severity]}</span>
+                      <FindingNumber findingId={finding.id} />
+                      <button type="button" className="link" onClick={() => onFinding(finding.id)}>
+                        {finding.title}
+                      </button>
+                      <span className="anchor">{anchorLabel(finding.at)}</span>
+                      {postingThis && <span className="finding-status posting">Posting…</span>}
+                    </span>
+                    <DecisionToggle
+                      compact
+                      decision={finding.decision}
+                      disabled={Boolean(finding.postedAs) || postingThis}
+                      hint={hints.findingDecision}
+                      label={`Keep or drop ${finding.title}`}
+                      onChange={(decision) => host.updateFinding(finding.id, { decision })}
+                    />
+                  </li>
+                );
+              })}
             </ul>
           );
         })}
@@ -877,14 +938,22 @@ function Overview({
           <>
             <h3>Conversations answered</h3>
             <ul className="overview-finding-group">
-              {answers.map((answer) => (
-                <li key={answer.id} className={answer.decision === "drop" ? "dropped" : ""}>
-                  <button type="button" className="link" onClick={() => onAnswer(answer.id)}>
-                    {conversationTopic(answer)}
-                  </button>
-                  <span className="anchor">{conversationPlace(answer)}</span>
-                </li>
-              ))}
+              {answers.map((answer) => {
+                const postingThis = review.posting && review.postProgress?.currentId === answer.id;
+                return (
+                  <li key={answer.id} className={answer.decision === "drop" ? "dropped" : ""}>
+                    <button type="button" className="link" onClick={() => onAnswer(answer.id)}>
+                      {conversationTopic(answer)}
+                    </button>
+                    <span className="anchor">{conversationPlace(answer)}</span>
+                    {postingThis && (
+                      <span className="finding-status posting">
+                        {review.postProgress?.stage === "resolving" ? "Resolving…" : "Posting…"}
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </>
         )}
@@ -1658,12 +1727,12 @@ function Walkthrough({ item }: { item: WalkthroughItem }) {
     });
   };
   const toggleSelectedFindingDecision = () => {
-    if (!reviewItem || !finding || finding.postedAs) return;
+    if (!reviewItem || !finding || finding.postedAs || (review?.posting && review.postProgress?.currentId === finding.id)) return;
     if (tab !== "findings" && tab !== "files") return;
     host.updateFinding(finding.id, { decision: finding.decision === "keep" ? "drop" : "keep" });
   };
   const editSelectedFinding = () => {
-    if (!reviewItem || !finding || finding.postedAs) return;
+    if (!reviewItem || !finding || finding.postedAs || (review?.posting && review.postProgress?.currentId === finding.id)) return;
     if (tab !== "findings" && tab !== "files") return;
     setEditingFindingId(finding.id);
   };
@@ -1779,11 +1848,14 @@ function Walkthrough({ item }: { item: WalkthroughItem }) {
     ? review.findings.filter((each) => each.decision === "keep" && !each.postedAs && isCommentable(fileOf(review, each.at.path), each.at)).length +
       answers.filter((each) => each.decision === "keep" && !each.postedAs).length
     : 0;
-  const postJumpLabel = review?.submittedAs && readyToPostCount === 0
-    ? "Submitted ✓"
-    : readyToPostCount > 0
-      ? `Review & post (${readyToPostCount})`
-      : "Review & post";
+  const postingDisplay = review?.posting ? describePostProgress(review.postProgress) : null;
+  const postJumpLabel = postingDisplay
+    ? postingDisplay.jumpLabel
+    : review?.submittedAs && readyToPostCount === 0
+      ? "Submitted ✓"
+      : readyToPostCount > 0
+        ? `Review & post (${readyToPostCount})`
+        : "Review & post";
 
   return (
     <ShownAgentEdits.Provider value={shownAgentEdits}>
@@ -1815,7 +1887,7 @@ function Walkthrough({ item }: { item: WalkthroughItem }) {
           {review?.pullRequest && (
             <button
               type="button"
-              className={`post-jump${readyToPostCount > 0 ? " has-items" : ""}${review.submittedAs && readyToPostCount === 0 ? " submitted" : ""}`}
+              className={`post-jump${review.posting ? " posting" : readyToPostCount > 0 ? " has-items" : ""}${!review.posting && review.submittedAs && readyToPostCount === 0 ? " submitted" : ""}`}
               data-hint={hints.postJump}
               onClick={jumpToPost}
             >
